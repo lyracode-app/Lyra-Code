@@ -1,12 +1,9 @@
 package com.yukisoffd.lyracode
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -43,7 +40,6 @@ internal fun ChatGptAccountPage(
     onServicesChanged: () -> Unit,
     onBeforeSignOut: (String) -> Unit,
     selectedAccountId: String,
-    onSelectAccount: (String) -> Unit,
     onOpenSignIn: (String) -> Unit,
     initialNotice: String,
     initialNoticeFailed: Boolean,
@@ -55,7 +51,7 @@ internal fun ChatGptAccountPage(
     val uriHandler = LocalUriHandler.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val accountRevision by client.accountsRevision.collectAsState()
-    var accounts by remember { mutableStateOf<List<ChatGptAccount>>(emptyList()) }
+    var selectedAccount by remember(selectedAccountId) { mutableStateOf<ChatGptAccount?>(null) }
     var windows by remember(selectedAccountId) { mutableStateOf<List<ChatGptUsageWindow>>(emptyList()) }
     var loaded by remember { mutableStateOf(false) }
     var revision by remember { mutableIntStateOf(0) }
@@ -64,13 +60,11 @@ internal fun ChatGptAccountPage(
     var failed by remember { mutableStateOf(initialNoticeFailed) }
     var now by remember { mutableStateOf(System.currentTimeMillis()) }
     var actionJob by remember { mutableStateOf<Job?>(null) }
-    val selected = accounts.firstOrNull { it.clientId == selectedAccountId }
+    val selected = selectedAccount
     LaunchedEffect(Unit) { onNoticeConsumed() }
     LaunchedEffect(revision, accountRevision) {
         try {
-            accounts = withContext(Dispatchers.IO) { client.accounts() }
-            if (accounts.none { it.clientId == selectedAccountId })
-                onSelectAccount(accounts.firstOrNull { it.isLoggedIn }?.clientId ?: accounts.firstOrNull()?.clientId.orEmpty())
+            selectedAccount = withContext(Dispatchers.IO) { client.accounts().firstOrNull { it.clientId == selectedAccountId } }
         } catch (error: CancellationException) { throw error }
         catch (_: Exception) { failed = true; notice = context.getString(R.string.chatgpt_storage_unavailable) }
         finally { loaded = true }
@@ -81,7 +75,7 @@ internal fun ChatGptAccountPage(
                 try {
                     withContext(Dispatchers.IO) { client.refreshUsageIfStale(selectedAccountId) }
                     windows = withContext(Dispatchers.IO) { client.usage(selectedAccountId) }
-                    accounts = withContext(Dispatchers.IO) { client.accounts() }
+                    selectedAccount = withContext(Dispatchers.IO) { client.accounts().firstOrNull { it.clientId == selectedAccountId } }
                     now = System.currentTimeMillis()
                 } catch (error: CancellationException) { throw error }
                 catch (_: Exception) { failed = true; notice = context.getString(R.string.chatgpt_storage_unavailable) }
@@ -114,22 +108,6 @@ internal fun ChatGptAccountPage(
     if (busy || !loaded) LinearProgressIndicator(Modifier.fillMaxWidth())
     if (notice.isNotBlank()) Text(notice, color = if (failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
         style = MaterialTheme.typography.bodySmall)
-    if (accounts.size > 1) KimiCardBox {
-        Text(uiText(R.string.chatgpt_saved_accounts), style = MaterialTheme.typography.titleSmall)
-        accounts.forEach { account ->
-            Row(Modifier.fillMaxWidth().clickable(enabled = !busy) { onSelectAccount(account.clientId) }, verticalAlignment = Alignment.CenterVertically) {
-                RadioButton(selected = selectedAccountId == account.clientId, enabled = !busy, onClick = { onSelectAccount(account.clientId) })
-                Column(Modifier.weight(1f)) {
-                    Text(account.label, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    Text(uiText(when {
-                        account.isLoggedIn && account.clientId == settings.selectedProfile().chatGptAccountId -> R.string.chatgpt_active_account
-                        account.isLoggedIn -> R.string.chatgpt_connected
-                        else -> R.string.chatgpt_signed_out
-                    }), style = MaterialTheme.typography.bodySmall, color = KimiMuted)
-                }
-            }
-        }
-    }
     if (selected != null) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -172,10 +150,7 @@ internal fun ChatGptAccountPage(
             runCatching { uriHandler.openUri(ChatGptProtocol.USAGE_URL) }.onFailure { failed = true; notice = context.getString(R.string.chatgpt_request_failed) }
         }) { Text(uiText(R.string.chatgpt_manage_usage)) }
     }
-    if (loaded) OutlinedButton(enabled = !busy, modifier = Modifier.fillMaxWidth(), onClick = { onOpenSignIn("") }) {
-        Icon(Icons.Default.Add, null, Modifier.padding(end = 8.dp).size(20.dp))
-        Text(uiText(if (accounts.isEmpty()) R.string.chatgpt_continue else R.string.chatgpt_add_account))
-    }
+
 }
 
 @Composable

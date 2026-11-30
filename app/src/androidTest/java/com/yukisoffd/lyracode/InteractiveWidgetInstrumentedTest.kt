@@ -23,6 +23,10 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasAnyDescendant
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.performClick
 import androidx.documentfile.provider.DocumentFile
@@ -54,7 +58,7 @@ class InteractiveWidgetInstrumentedTest {
     }
 
     @Test fun finishedFencesRenderInPlaceAndRetainStateAcrossFullscreen() {
-        val start = "```lyra-widget\n<button id='b' onclick='this.textContent=\"updated\"'>calc</button>"
+        val start = "```lyra-widget dynamic title=Loan calculator\n<button id='b' onclick='this.textContent=\"updated\"'>calc</button>"
         val markdown = mutableStateOf(start)
         val diagnostic = mutableStateOf("")
         val host = WidgetHost({ "<b>file content</b>" }, { diagnostic.value = it; true })
@@ -71,9 +75,13 @@ class InteractiveWidgetInstrumentedTest {
             return result.get(5, java.util.concurrent.TimeUnit.SECONDS)
         }
         compose.waitUntil(10000) { js("!!document.getElementById('b')") == "true" }
+        compose.onNodeWithText("Loan calculator").assertExists()
+        compose.onNodeWithText(uiText(R.string.widget_title)).assertDoesNotExist()
         assertEquals("\"updated\"", js("b.click();b.textContent"))
         compose.onNodeWithContentDescription(uiText(R.string.chart_fullscreen)).performClick()
-        compose.onNodeWithContentDescription(uiText(R.string.chart_close_fullscreen)).performClick()
+        val close = hasContentDescription(uiText(R.string.chart_close_fullscreen))
+        compose.onNode(hasText("Loan calculator") and hasAnyAncestor(hasAnyDescendant(close))).assertExists()
+        compose.onNode(close).performClick()
         compose.waitUntil(10000) { findWidget(compose.activity.window.decorView) === web }
         assertEquals("\"updated\"", js("b.textContent"))
         compose.runOnIdle { markdown.value += "\n\n```lyra-html\npage.html\n```" }

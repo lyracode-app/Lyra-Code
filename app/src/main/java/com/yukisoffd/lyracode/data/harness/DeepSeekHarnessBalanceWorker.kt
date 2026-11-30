@@ -29,11 +29,8 @@ import java.util.concurrent.TimeUnit
 class DeepSeekHarnessBalanceWorker(context: Context, parameters: WorkerParameters) : CoroutineWorker(context, parameters) {
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         val account = DeepSeekHarnessAccountClient.get(applicationContext)
-        val state = account.view.value
-        val id = state.profileId
-        if (id != null && state.alert != null) {
-            // A failed or unavailable wallet read has no effect on the persisted alert.
-            runCatching { account.refreshBalance(id, maxAgeMillis = 60_000) }
+        account.accounts.value.forEach { (id, state) ->
+            if (state.alert != null) runCatching { account.refreshBalance(id, maxAgeMillis = 60_000) }
         }
         Result.success()
     }
@@ -62,7 +59,7 @@ internal class DeepSeekHarnessBalanceNotifications(private val context: Context)
         manager.getNotificationChannel(CHANNEL)?.importance != NotificationManager.IMPORTANCE_NONE
 
     @SuppressLint("MissingPermission")
-    fun post(alert: HarnessBalanceAlert, amount: BigDecimal): Boolean {
+    fun post(profileId: String, alert: HarnessBalanceAlert, amount: BigDecimal): Boolean {
         val localized = context.localizedContext(AppSettings(context).languageMode)
         manager.createNotificationChannel(NotificationChannel(
             CHANNEL, localized.getString(R.string.harness_balance_alert), NotificationManager.IMPORTANCE_LOW,
@@ -78,7 +75,7 @@ internal class DeepSeekHarnessBalanceNotifications(private val context: Context)
             Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         return runCatching {
-            manager.notify(CHANNEL, NOTIFICATION_ID,
+            manager.notify(profileId, NOTIFICATION_ID,
                 NotificationCompat.Builder(context, CHANNEL)
                     .setSmallIcon(R.drawable.ic_launcher_foreground)
                     .setContentTitle(localized.getString(R.string.harness_alert_title))
@@ -93,7 +90,7 @@ internal class DeepSeekHarnessBalanceNotifications(private val context: Context)
         }.isSuccess
     }
 
-    fun clear() = manager.cancel(CHANNEL, NOTIFICATION_ID)
+    fun clear(profileId: String) = manager.cancel(profileId, NOTIFICATION_ID)
 
     companion object {
         const val CHANNEL = "deepseek_harness_balance"

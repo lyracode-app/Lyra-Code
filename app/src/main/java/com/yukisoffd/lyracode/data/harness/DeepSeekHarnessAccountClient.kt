@@ -44,28 +44,58 @@ internal class DeepSeekHarnessAccountClient(
     private val http: DeepSeekHarnessHttp,
     private val deviceModel: String,
     private val osVersion: String,
-    private val notifyLow: (HarnessBalanceAlert, BigDecimal) -> Boolean = { _, _ -> false },
-    private val clearNotice: () -> Unit = {},
+    private val notifyLow: (String, HarnessBalanceAlert, BigDecimal) -> Boolean = { _, _, _ -> false },
+    private val clearNotice: (String) -> Unit = {},
 ) {
     private class Grant(val id: String, val token: String, val deviceId: String)
     private val lock = Any()
     private val balanceLock = Any()
     private val signInLock = Mutex()
-    private var grant: Grant?
-    private val mutableView: MutableStateFlow<DeepSeekHarnessAccountView>
+    private val grants = mutableMapOf<String, Grant>()
+    private val mutableAccounts = MutableStateFlow<Map<String, DeepSeekHarnessAccountView>>(emptyMap())
+    val accounts = mutableAccounts.asStateFlow()
+    private val lastBalanceNanos = mutableMapOf<String, Long>()
+
     init {
-        val initial = runCatching { store.transaction { JSONObject(it.toString()) } }.getOrDefault(JSONObject())
-        grant = readGrant(initial)
-        val alert = initial.optJSONObject("alert")?.takeIf { grant != null }?.let(::readAlert)
-        mutableView = MutableStateFlow(DeepSeekHarnessAccountView(profileId = grant?.id, alert = alert))
+        // A temporarily unavailable Keystore must not prevent opening unrelated model services.
+        mutableAccounts.value = runCatching { loadAccounts() }.getOrElse { emptyMap() }
     }
-    val view = mutableView.asStateFlow()
-    private var lastBalanceNanos: Long? = null
+
+    private fun loadAccounts(): Map<String, DeepSeekHarnessAccountView> = store.transaction { root ->
+        if (!root.has("grant") && !root.has("accounts")) return@transaction emptyMap()
+        val records = records(root)
+        root.optJSONObject("grant")?.let { legacy ->
+            legacy.put("alert", root.optJSONObject("alert"))
+            records.put(legacy.getString("id"), legacy)
+            root.remove("grant")
+            root.remove("alert")
+        }
+        buildMap {
+            for (id in records.keys()) {
+                val record = records.optJSONObject(id) ?: continue
+                val grant = readGrant(record, root.optString("device_id"))?.takeIf { it.id == id } ?: continue
+                grants[id] = grant
+                put(id, DeepSeekHarnessAccountView(id, readUser(record), alert = record.optJSONObject("alert")?.let(::readAlert)))
+            }
+        }
+    }
+
+    private fun records(root: JSONObject): JSONObject =
+        root.optJSONObject("accounts") ?: JSONObject().also { root.put("accounts", it) }
+
+    private fun readUser(record: JSONObject): HarnessUser? = record.optJSONObject("user")?.let {
+        HarnessUser(it.optString("name"), it.optString("contact"))
+    }
+
+    private fun userJson(user: HarnessUser?) = user?.let { JSONObject().put("name", it.name).put("contact", it.contact) }
+
+    private fun updateView(view: DeepSeekHarnessAccountView) {
+        mutableAccounts.value = mutableAccounts.value + (requireNotNull(view.profileId) to view)
+    }
 
     suspend fun signIn(darkTheme: Boolean, openBrowser: (String) -> Unit): String = withContext(Dispatchers.IO) {
         check(signInLock.tryLock()) { "DeepSeek Harness sign-in is already running" }
         try {
-            check(view.value.profileId == null) { "Sign out of DeepSeek Harness first" }
             signInWithBrowser(darkTheme, openBrowser)
         } finally {
             signInLock.unlock()
@@ -114,12 +144,11 @@ internal class DeepSeekHarnessAccountClient(
                     if (System.nanoTime() >= deadline) throw HarnessSignInTimedOut()
                     synchronized(lock) {
                         store.transaction {
-                            it.put("grant", JSONObject().put("id", newGrant.id).put("token", newGrant.token))
-                            it.remove("alert")
+                            records(it).put(newGrant.id, JSONObject().put("id", newGrant.id).put("token", newGrant.token)
+                                .put("user", userJson(user)))
                         }
-                        grant = newGrant
-                        lastBalanceNanos = null
-                        mutableView.value = DeepSeekHarnessAccountView(profileId = newGrant.id, user = user)
+                        grants[newGrant.id] = newGrant
+                        updateView(DeepSeekHarnessAccountView(profileId = newGrant.id, user = user))
                     }
                     committed = true
                     browser.complete(completion)
@@ -131,13 +160,13 @@ internal class DeepSeekHarnessAccountClient(
         }
     }
 
-    fun signOut() {
-        val removed = synchronized(lock) { grant?.also { clearGrant() } } ?: return
+    fun signOut(profileId: String) {
+        val removed = synchronized(lock) { grants[profileId]?.also { clearGrant(profileId) } } ?: return
         http.platform("/auth-api/v0/users/logout", token = removed.token)
     }
 
     fun reject(profileId: String) {
-        synchronized(lock) { if (grant?.id == profileId) clearGrant() }
+        synchronized(lock) { if (profileId in grants) clearGrant(profileId) }
     }
 
     fun authorize(profileId: String, request: Request): Request {
@@ -166,25 +195,29 @@ internal class DeepSeekHarnessAccountClient(
             DeepSeekHarnessProtocol.user(http.platform("/auth-api/v0/users/current", token = it.token, get = true))
         } ?: return
         synchronized(lock) {
-            if (grant?.id == profileId) mutableView.value = mutableView.value.copy(user = user)
+            val current = accounts.value[profileId] ?: return
+            if (current.user != user) {
+                store.transaction { records(it).getJSONObject(profileId).put("user", userJson(user)) }
+                updateView(current.copy(user = user))
+            }
         }
     }
 
     fun refreshBalance(profileId: String, maxAgeMillis: Long = 0) = synchronized(balanceLock) {
         val shouldFetch = synchronized(lock) {
-            grant?.id == profileId && (lastBalanceNanos == null ||
-                System.nanoTime() - lastBalanceNanos!! >= TimeUnit.MILLISECONDS.toNanos(maxAgeMillis))
+            val last = lastBalanceNanos[profileId]
+            profileId in grants && (last == null ||
+                System.nanoTime() - last >= TimeUnit.MILLISECONDS.toNanos(maxAgeMillis))
         }
         if (!shouldFetch) return@synchronized
         val balance = authorized(profileId) {
             DeepSeekHarnessProtocol.balance(http.platform("/api/v0/users/get_user_summary", token = it.token, get = true))
         }
         synchronized(lock) {
-            if (grant?.id == profileId) {
-                val current = mutableView.value
-                mutableView.value = current.copy(balance = balance)
-                applyAlert(balance)
-                lastBalanceNanos = System.nanoTime()
+            accounts.value[profileId]?.let { current ->
+                updateView(current.copy(balance = balance))
+                applyAlert(profileId, balance)
+                lastBalanceNanos[profileId] = System.nanoTime()
             }
         }
     }
@@ -192,47 +225,48 @@ internal class DeepSeekHarnessAccountClient(
     fun configureAlert(profileId: String, currency: HarnessCurrency?, threshold: BigDecimal?) {
         synchronized(lock) {
             requireGrant(profileId)
-            val previous = view.value.alert
+            val previous = accounts.value.getValue(profileId).alert
             val next = if (currency != null && threshold != null) {
                 require(threshold.signum() > 0 && threshold.scale() in 0..6 && threshold.precision() <= 15)
                 if (previous?.currency == currency && previous.threshold.compareTo(threshold) == 0) previous
                 else HarnessBalanceAlert(currency, threshold)
             } else null
             if (next != previous) {
-                saveAlert(next)
-                clearNotice()
+                saveAlert(profileId, next)
+                clearNotice(profileId)
             }
         }
     }
 
-    private fun applyAlert(balance: HarnessBalance) {
-        val current = view.value.alert ?: return
-        val next = current.next(balance) { notifyLow(current, it) }
+    private fun applyAlert(profileId: String, balance: HarnessBalance) {
+        val current = accounts.value[profileId]?.alert ?: return
+        val next = current.next(balance) { notifyLow(profileId, current, it) }
         if (next != current) {
-            saveAlert(next)
-            if (!next.notified) clearNotice()
+            saveAlert(profileId, next)
+            if (!next.notified) clearNotice(profileId)
         }
     }
 
-    private fun saveAlert(alert: HarnessBalanceAlert?) {
-        store.transaction { data ->
+    private fun saveAlert(profileId: String, alert: HarnessBalanceAlert?) {
+        store.transaction { root ->
+            val data = records(root).getJSONObject(profileId)
             if (alert == null) data.remove("alert")
             else data.put("alert", JSONObject().put("currency", alert.currency.name)
                 .put("threshold", alert.threshold.toPlainString()).put("notified", alert.notified))
         }
-        mutableView.value = mutableView.value.copy(alert = alert)
+        updateView(accounts.value.getValue(profileId).copy(alert = alert))
     }
 
-    private fun clearGrant() {
-        store.transaction { it.remove("grant"); it.remove("alert") }
-        grant = null
-        lastBalanceNanos = null
-        mutableView.value = DeepSeekHarnessAccountView()
-        clearNotice()
+    private fun clearGrant(profileId: String) {
+        store.transaction { records(it).remove(profileId) }
+        grants.remove(profileId)
+        lastBalanceNanos.remove(profileId)
+        mutableAccounts.value = mutableAccounts.value - profileId
+        clearNotice(profileId)
     }
 
     private fun requireGrant(id: String): Grant = synchronized(lock) {
-        grant?.takeIf { it.id == id } ?: throw HarnessAuthExpired()
+        grants[id] ?: throw HarnessAuthExpired()
     }
 
     private fun <T> authorized(profileId: String, action: (Grant) -> T): T {
@@ -243,11 +277,9 @@ internal class DeepSeekHarnessAccountClient(
         return result
     }
 
-    private fun readGrant(state: JSONObject): Grant? {
-        val value = state.optJSONObject("grant") ?: return null
+    private fun readGrant(value: JSONObject, device: String): Grant? {
         val id = value.optString("id")
         val token = value.optString("token")
-        val device = state.optString("device_id")
         return if (id.startsWith(DeepSeekHarnessProtocol.PROFILE_PREFIX) && validToken(token) && device.isNotBlank()) Grant(id, token, device)
         else null
     }

@@ -117,9 +117,7 @@ internal fun KimiDrawerContent(
     avatarPath: String?,
     keyboardAvoidanceOffsetPx: Int,
     onProfileChanged: (String, String?) -> Unit,
-    onOpenAccount: (String) -> Unit,
-    onOpenChatGptAccount: () -> Unit,
-    onOpenDeepSeekHarnessAccount: () -> Unit,
+    onOpenAccounts: (String) -> Unit,
     onSelectPage: (Int) -> Unit,
     onNewConversation: () -> Unit,
     onCreateProject: () -> Unit,
@@ -277,10 +275,7 @@ internal fun KimiDrawerContent(
     if (editingProfile) {
         ProfileEditDialog(
             settings = settings,
-            onServicesChanged = controller::reloadProfiles,
-            onOpenAccount = { notice -> editingProfile = false; onOpenAccount(notice) },
-            onOpenChatGptAccount = { editingProfile = false; onOpenChatGptAccount() },
-            onOpenDeepSeekHarnessAccount = { editingProfile = false; onOpenDeepSeekHarnessAccount() },
+            onOpenAccounts = { channel -> editingProfile = false; onOpenAccounts(channel) },
             nickname = nickname,
             avatarPath = avatarPath,
             onDismiss = { editingProfile = false },

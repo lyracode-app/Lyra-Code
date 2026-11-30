@@ -101,10 +101,10 @@ internal fun rememberHtmlOpener(): (suspend () -> String) -> Unit {
 }
 
 @Composable
-internal fun InteractiveFence(language: String, source: String, closed: Boolean, streaming: Boolean, position: Int, dynamicHeight: Boolean) {
+internal fun InteractiveFence(language: String, source: String, closed: Boolean, streaming: Boolean, position: Int, dynamicHeight: Boolean, title: String = "") {
     val host = LocalWidgetHost.current ?: return
     val file = language == HTML_FILE_FENCE
-    val title = if (file && source.length <= 4096) source.trim().substringAfterLast('/') else uiText(R.string.widget_title)
+    val header = title.ifBlank { if (file && source.length <= 4096) source.trim().substringAfterLast('/') else "" }
     var html by remember(language, source, host) { mutableStateOf<String?>(null) }
     var error by remember(language, source, host) { mutableStateOf<String?>(null) }
     var visible by remember { mutableStateOf(false) }
@@ -128,7 +128,7 @@ internal fun InteractiveFence(language: String, source: String, closed: Boolean,
         when {
             invalid != null -> WidgetError(invalid, onRepair)
             !closed || !visible -> Text(uiText(R.string.widget_waiting), Modifier.padding(12.dp))
-            !file -> WidgetPage(source, title, dynamicHeight = dynamicHeight, onRepair = onRepair)
+            !file -> WidgetPage(source, header, dynamicHeight = dynamicHeight, onRepair = onRepair)
             else -> {
                 LaunchedEffect(host, source) {
                     try {
@@ -139,7 +139,7 @@ internal fun InteractiveFence(language: String, source: String, closed: Boolean,
                         error = e.message ?: "Unable to read HTML."
                     }
                 }
-                html?.let { WidgetPage(it, title, dynamicHeight = dynamicHeight, onRepair = onRepair) }
+                html?.let { WidgetPage(it, header, dynamicHeight = dynamicHeight, onRepair = onRepair) }
                     ?: Text(uiText(R.string.widget_waiting), Modifier.padding(12.dp))
             }
         }
@@ -191,7 +191,8 @@ private fun WidgetPage(source: String, title: String, modifier: Modifier = Modif
         @Composable fun panel(expanded: Boolean, close: () -> Unit) {
             Column(if (expanded) modifier.fillMaxSize() else modifier.fillMaxWidth()) {
                 Row(Modifier.fillMaxWidth().padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(title, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    if (title.isEmpty()) Spacer(Modifier.weight(1f))
+                    else Text(title, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
                         style = MaterialTheme.typography.labelLarge)
                     IconButton(onClick = close) {
                         Icon(if (expanded) Icons.Default.Close else Icons.Default.Fullscreen,

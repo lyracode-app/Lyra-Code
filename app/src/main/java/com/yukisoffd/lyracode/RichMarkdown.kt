@@ -498,8 +498,11 @@ private fun RichCodeFence(node: ASTNode, content: String) {
         content.substring(first.startOffset, last.endOffset)
     } else ""
     if (interactive) {
-        val dynamicHeight = info.substringAfter(language).trim() == "dynamic"
-        RichPreviewItem { InteractiveFence(language, source, closed, LocalAnswerStreaming.current, node.startOffset, dynamicHeight) }
+        val options = info.removePrefix(language).trim()
+        val dynamicHeight = options.substringBefore(" ") == "dynamic"
+        val title = options.removePrefix(if (dynamicHeight) "dynamic" else "").trimStart()
+            .takeIf { it.startsWith("title=") }?.removePrefix("title=")?.trim()?.take(160).orEmpty()
+        RichPreviewItem { InteractiveFence(language, source, closed, LocalAnswerStreaming.current, node.startOffset, dynamicHeight, title) }
         return
     }
     if (first == null) return

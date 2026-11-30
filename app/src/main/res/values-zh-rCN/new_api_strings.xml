@@ -53,4 +53,8 @@
     <string name="new_api_secure_storage_unavailable">本机加密存储不可用，仍可登录，但无法记住账密。</string>
     <string name="new_api_site_url">New API 站点地址</string>
     <string name="new_api_invalid_site_url">请输入以 https:// 或 http:// 开头的站点地址。</string>
+    <string name="third_party_add_account">添加账户</string>
+    <string name="third_party_saved_accounts">已添加的账户</string>
+    <string name="third_party_no_accounts">尚未添加账户</string>
+    <string name="third_party_storage_unavailable">无法读取已保存的账户。</string>
 </resources>

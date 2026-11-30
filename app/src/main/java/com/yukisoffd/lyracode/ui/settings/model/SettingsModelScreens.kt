@@ -110,10 +110,7 @@ import kotlin.math.max
 @Composable
 internal fun ProfileSettingsSummary(
     settings: AppSettings,
-    onServicesChanged: () -> Unit,
-    onOpenChatGptAccount: () -> Unit,
-    onOpenDeepSeekHarnessAccount: () -> Unit,
-    onOpenAccount: (String) -> Unit,
+    onOpenAccounts: (String) -> Unit,
 ) {
     KimiCardBox {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -126,9 +123,7 @@ internal fun ProfileSettingsSummary(
         }
     }
     KimiSectionLabel(uiText(R.string.third_party_accounts))
-    KimiCardBox { NewApiAccountSection(settings, onServicesChanged, onOpenAccount) }
-    KimiCardBox { ChatGptAccountSection(settings, onOpenChatGptAccount) }
-    KimiCardBox { DeepSeekHarnessAccountSection(settings, onOpenDeepSeekHarnessAccount) }
+    ThirdPartyAccountChannels(onOpenAccounts)
 }
 
 @Composable
