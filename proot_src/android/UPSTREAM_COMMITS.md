@@ -1,3 +1,50 @@
+# Lyra .8 upstream commits
+
+Merged from master on 2026-11-30.
+
+- `90dcaa7e1864f4d54c1c34977eee6b0ec322d948` binding: remove an emulated tmpfs once no binding leads to it
+- `4d8b3f3ee454392da9e0be6e4676ca7df791ccdb` syscall: emulate the mounts bubblewrap 0.12 makes through descriptors
+- `b3b200563a1d4e76d73fc09e3900c196a272f295` path: keep the final dot of a name in chop_finality()
+- `95286f984b9b396b67ba9896210c677185e90f49` syscall: emulate the second pivot_root(2) bubblewrap makes
+- `d5d827eb5db7b62db5a8223f7f099b6b5005178f` syscall: always emulate chroot(2), with the bindings below the root
+- `c19d19bcae928c65ae1493109fd4e14aa7d92ce9` path: tell the f2fs bug probe result through a pipe
+- `2d26e345deb462c1d11f02cd36d857b0c2c67ac9` binding: keep the source of a bind mount the guest removes
+- `605df1f6653b0548bb3b67ff53f8b2bd58610068` netlink: follow the descriptor tables with the emulated sockets
+- `61c34623fe38a649408ef22346718617169d51df` syscall: report the working directory a mount covers, fail chdir(NULL)
+- `1379227b2832b6a2f282fccd100be14b5af816d7` netlink: answer the requests written to emulated sockets
+- `f33ccb4ed286abceb6e35a92ea3b33e751147055` netlink: emulate the sockets of 32-bit x86 programs too
+- `da759b453f0bdbf1584920afb870b4681bde8435` netlink: keep the substitute of a non-blocking socket non-blocking
+- `7cbed09235d18cdb4be8eed456038608c10a29a0` tests: don't call get_current_dir_name() in test-83a7de63
+- `d200dae23bda79ba0a3e9c8a463199b34178e68b` syscall: give long socket paths to the kernel through a symlink
+- `a52967cfe51515aa162b4a1cfecc66d8b1aaad00` syscall: bind a socket path that fills sun_path through a symlink too
+- `0055b1fac65554398715dbbe6ffb3b5c2db5a402` syscall: rename a socket bound under a temporary name into place
+- `35d8ebb049b9451477e8cda73dfe76f3905e5cb3` syscall: detranslate the sources of the messages received
+- `e4e22be526688cc67e01e1a3e2a51909ddd3109b` tests: remove the directory of test-423b0f9d
+- `75f920f996896653fc75dcc13ca2650429c68a28` tests: accept the socket an older kernel leaves after a failed bind
+- `fcef73eee1f271e93be06de71de8257c3870024f` kompat: filter only the syscalls the host kernel needs emulated
+- `32defc010cae724646906dbbaffa060c77a97f6c` fake_id0: reuse the lstat(2) of each path component
+- `0ab53f205e0dfb9356cd5483e03dc86b5113ecab` statx: don't translate the path once again at the exit stage
+- `0af8715fc9cb880cdccd040e3f93da10c21370c2` fake_id0: access the owner of stat(2) results at once
+- `9d3649aa71ea2436010b81eb84f5e1b9fee7f52d` syscall: ask for the exit stage only when it has work to do
+- `4006c630fb98f3255c8908b730233848654b27e5` event: don't ask the kernel for the data of PRoot's seccomp filter
+- `543566106a8886bf052730d91d776d90f42c2cf5` path: tell extensions the target of a final symlink is final
+- `c071fbd039688f1d4095a34ed5eefbeb90cb7bcc` statx: emulate statx(2) only when the kernel lacks it
+- `7dd8a4ac0ccb70519000e3f743ce5c30cde4467d` syscall: shadow the read end of a pipe when it is created
+- `48c903d54f1842eca0d3c00267b6de92cecdd740` syscall: don't stop the tracees at close(2)
+- `29867df354b8d21b267279e8e3fa7b031c3a4671` execve: transfer the ELF auxiliary vectors in bulk
+- `a6f2dc7c30f2d8d220a430eaaf0b00f9244b32b6` execve: read the ELF program headers by batches
+- `16e4d2a04743e094b577d84fea6f5e553ef85010` fake_id0: ask for the exit stage only when it has work to do
+- `0e4287546a7df1a7f4395c75f7eca8b62d5f2cc9` link2symlink: don't readlink(2) a path known not to be a symlink
+- `d50bbe7375193e228d5f01fc49a2ddbf0ee87a3e` tracee: tell the register layout of each bank on aarch64
+- `31b173a5ca8c88a90d970fc3a68742c5e39b7980` fake_id0: handle the socket syscalls made through socketcall(2)
+- `5fcbf10f06636c5ab3125974d527f0433e2a672f` link2symlink: resolve an intermediate as the file it stands for
+- `4f8c813a7f820ac1b5fcd49967ae99e16ee9d428` link2symlink: keep the files of chains out of directory listings
+- `482e5bdb8b1a47e2626128bc574c81566f2b50ca` link2symlink: don't replace a file to record a link count
+- `cfcb6233b20defb4c9f9ed4bd9eb10a6485afd81` link2symlink: keep the files of a chain where they are
+- `215fa9f90aeaac70bf9a6580997449cef13c29bf` link2symlink: follow a chain whose directory was renamed
+- `4f19ecffb4e9b6df71bf4bc5ad12057d69f0b4b3` event: exit with 128+signal when the program dies of a signal
+- `c0b2d098469a64a88c0a7e240b1a1dc252988cdb` tests: take a helper of test-4cb68feb only if it prints its report
+
 # Lyra .7 upstream commits
 
 Merged from master on 2026-11-20:

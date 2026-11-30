@@ -44,6 +44,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.yukisoffd.lyracode.data.AppSettings
+import com.yukisoffd.lyracode.data.DeepSeekHarnessAccountView
 import com.yukisoffd.lyracode.data.DeepSeekHarnessBalanceNotifications
 import com.yukisoffd.lyracode.data.DeepSeekHarnessProtocol
 import com.yukisoffd.lyracode.data.HarnessAuthExpired
@@ -69,21 +70,16 @@ import java.net.UnknownHostException
 import javax.net.ssl.SSLException
 
 @Composable
-internal fun DeepSeekHarnessAccountSection(settings: AppSettings, onOpen: () -> Unit) {
-    val account by settings.deepSeekHarnessAccount.view.collectAsState()
-    KimiMenuRow(
-        leading = { AiLogoBadge(R.drawable.ai_service_deepseek, DeepSeekHarnessProtocol.NAME) },
-        title = DeepSeekHarnessProtocol.NAME,
-        value = account.user?.let { it.name.ifBlank { it.contact } }
-            ?: uiText(if (account.profileId == null) R.string.harness_sign_in else R.string.harness_signed_in),
-        onClick = onOpen,
-    )
-}
-
-@Composable
-internal fun DeepSeekHarnessAccountPage(settings: AppSettings, onServicesChanged: () -> Unit) {
+internal fun DeepSeekHarnessAccountPage(
+    settings: AppSettings,
+    selectedId: String?,
+    onSignedIn: (String) -> Unit,
+    onSignedOut: () -> Unit,
+    onServicesChanged: () -> Unit,
+) {
     val client = settings.deepSeekHarnessAccount
-    val account by client.view.collectAsState()
+    val accounts by client.accounts.collectAsState()
+    val account = accounts[selectedId] ?: DeepSeekHarnessAccountView()
     val context = LocalContext.current
     val uriHandler = LocalUriHandler.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -100,7 +96,7 @@ internal fun DeepSeekHarnessAccountPage(settings: AppSettings, onServicesChanged
     var balanceFailed by remember { mutableStateOf(false) }
     val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
         permissionRevision++
-        val id = client.view.value.profileId
+        val id = selectedId?.takeIf { it in client.accounts.value }
         if (it && id != null) scope.launch { withContext(Dispatchers.IO) { runCatching { client.refreshBalance(id) } } }
     }
 
@@ -172,6 +168,7 @@ internal fun DeepSeekHarnessAccountPage(settings: AppSettings, onServicesChanged
                         waitingForBrowser = true
                     }
                     waitingForBrowser = false
+                    onSignedIn(id)
                     if (select) settings.selectedApiProfileId = id
                     onServicesChanged()
                     try { withContext(Dispatchers.IO) { refreshModelService(id) } }
@@ -252,13 +249,16 @@ internal fun DeepSeekHarnessAccountPage(settings: AppSettings, onServicesChanged
             onServicesChanged()
         } }) { Text(uiText(R.string.refresh_model_list)) }
         TextButton(modifier = Modifier.fillMaxWidth(), enabled = action == null, onClick = { runAction {
-            try { withContext(Dispatchers.IO) { client.signOut() } }
+            try { withContext(Dispatchers.IO) { client.signOut(profileId) } }
             catch (error: CancellationException) { throw error }
             catch (_: Exception) {
-                message = if (client.view.value.profileId == null) uiText(R.string.harness_sign_out_failed)
+                message = if (profileId !in client.accounts.value) uiText(R.string.harness_sign_out_failed)
                 else uiText(R.string.harness_request_failed)
             }
-            finally { onServicesChanged() }
+            finally {
+                onServicesChanged()
+                if (message == null && profileId !in client.accounts.value) onSignedOut()
+            }
         } }) { Text(uiText(R.string.new_api_logout), color = MaterialTheme.colorScheme.error) }
     }
 }

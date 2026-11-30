@@ -133,6 +133,13 @@ The six master commits through `3c6912e` fix descriptor names after dup,
 mount namespace isolation, chroot path translation and binding lifetimes.
 The package uses the Lyra external loader on both Android ABIs.
 
+## Lyra .8 upstream integration (2026-11-30)
+
+The 42 master commits through `c0b2d09` update mount and chroot emulation,
+netlink descriptor tracking, Unix socket paths, simulated hard links and
+signal exit status. The Android build includes the new netlink implementation.
+The external loader, API 24 target and static talloc apply to both ABIs.
+
 ## Android runtime regression checks
 
 After building, run against an explicitly selected connected device with API 28

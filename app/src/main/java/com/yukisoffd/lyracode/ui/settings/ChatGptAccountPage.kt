@@ -54,25 +54,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 
-@Composable
-internal fun ChatGptAccountSection(settings: AppSettings, onOpen: () -> Unit) {
-    val revision by settings.chatGptAccount.accountsRevision.collectAsState()
-    val accounts by produceState<List<ChatGptAccount>>(emptyList(), settings, revision) {
-        value = withContext(Dispatchers.IO) { runCatching { settings.chatGptAccount.accounts() }.getOrDefault(emptyList()) }
-    }
-    val activeAccountId = settings.selectedProfile().chatGptAccountId
-    val account = accounts.firstOrNull { it.clientId == activeAccountId && it.isLoggedIn } ?: accounts.firstOrNull { it.isLoggedIn }
-    Row(Modifier.fillMaxWidth().clickable(onClick = onOpen).padding(vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        ChatGptLogo(Modifier.size(40.dp))
-        Column(Modifier.weight(1f)) {
-            Text("ChatGPT", style = MaterialTheme.typography.titleSmall)
-            Text(account?.label ?: uiText(R.string.chatgpt_continue),
-                style = MaterialTheme.typography.bodySmall, color = KimiMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-    }
-}
-
 internal fun synchronizeChatGptService(settings: AppSettings, account: ChatGptAccount, select: Boolean = true): ApiProfile {
     val models = settings.chatGptAccount.fetchModels(account.clientId)
     val ids = models.map { it.slug }

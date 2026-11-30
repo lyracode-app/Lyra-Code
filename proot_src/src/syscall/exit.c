@@ -28,6 +28,7 @@
 #include <linux/prctl.h> /* PR_GET_AUXV, */
 #include <string.h>      /* strlen(3), */
 #include <unistd.h>      /* readlink(2), */
+#include <sys/stat.h>    /* lstat(2), S_ISDIR, */
 
 #include "cli/note.h"
 #include "syscall/syscall.h"
@@ -36,6 +37,8 @@
 #include "syscall/chain.h"
 #include "syscall/heap.h"
 #include "syscall/rlimit.h"
+#include "syscall/netlink_fds.h"
+#include "syscall/pipe_shadow.h"
 #include "execve/execve.h"
 #include "tracee/tracee.h"
 #include "tracee/reg.h"
@@ -104,8 +107,17 @@ void translate_syscall_exit(Tracee *tracee)
 			break;
 		}
 
-		/* Ensure cwd still exists.  */
+		/* Ensure cwd still exists.  A mount may have covered it,
+		 * the kernel keeps reporting its path then, as long as
+		 * the directory itself exists.  */
 		status = translate_path(tracee, path, AT_FDCWD, ".", false);
+		if (status < 0 && tracee->fs->covered_cwd != NULL) {
+			struct stat statl;
+
+			if (   lstat(tracee->fs->covered_cwd, &statl) == 0
+			    && S_ISDIR(statl.st_mode))
+				status = 0;
+		}
 		if (status < 0)
 			break;
 
@@ -191,10 +203,59 @@ void translate_syscall_exit(Tracee *tracee)
 		word_t sock_addr;
 		word_t size_addr;
 		word_t max_size;
+		word_t call;
+
+		/* What PRoot answered itself, a fake netlink socket.  */
+		if (is_voided_syscall(tracee, MODIFIED))
+			goto end;
 
 		args_addr = peek_reg(tracee, ORIGINAL, SYSARG_2);
+		call = peek_reg(tracee, ORIGINAL, SYSARG_1);
 
-		switch (peek_reg(tracee, ORIGINAL, SYSARG_1)) {
+		switch (call) {
+		case SYS_SOCKET:
+			/* See case PR_socket.  */
+			record_netlink_socket(tracee, (int) syscall_result);
+			goto end;
+
+		case SYS_RECV:
+		case SYS_RECVFROM:
+		case SYS_RECVMSG: {
+			/* See case PR_recvfrom.  The arguments of the
+			 * caller are as they were.  */
+			size_t nb_args = (call == SYS_RECVMSG ? 3 : call == SYS_RECV ? 4 : 6);
+			word_t args[6];
+			size_t i;
+
+			for (i = 0; i < nb_args; i++) {
+				args[i] = peek_word(tracee, SYSARG_ADDR(i + 1));
+				if (errno != 0)
+					goto end;
+			}
+
+			if (call == SYS_RECVMSG)
+				handle_netlink_reply_exit(tracee, (int) args[0], true,
+							  args[1], 0, (int) args[2]);
+			else
+				handle_netlink_reply_exit(tracee, (int) args[0], false,
+							  args[1], args[2], (int) args[3]);
+
+			if (call == SYS_RECVFROM)
+				translate_recvfrom_exit(tracee, args[4], args[5], (int) syscall_result);
+			else if (call == SYS_RECVMSG)
+				translate_recvmsg_exit(tracee, args[1], (int) syscall_result);
+			goto end;
+		}
+
+		case SYS_RECVMMSG: {
+			/* See case PR_recvmmsg.  */
+			word_t vector = peek_word(tracee, SYSARG_ADDR(2));
+
+			if (errno == 0)
+				translate_recvmmsg_exit(tracee, vector, (int) syscall_result);
+			goto end;
+		}
+
 		case SYS_ACCEPT:
 		case SYS_ACCEPT4:
 			/* Nothing special to do if no sockaddr was specified.  */
@@ -210,12 +271,29 @@ void translate_syscall_exit(Tracee *tracee)
 
 		case SYS_BIND:
 		case SYS_CONNECT:
+			/* The substitute of a fake netlink socket was
+			 * connected to PRoot instead, with arguments of
+			 * its own.  */
+			if (tracee->pending_netlink_connect) {
+				word_t fd = peek_word(tracee, SYSARG_ADDR(1));
+
+				finish_fake_netlink_connect(tracee, errno == 0 ? (int) fd : -1);
+				goto end;
+			}
+
 			/* Restore the initial parameters: this memory was
 			 * overwritten at the enter stage.  Remember: POKE_WORD
 			 * puts -errno in status and breaks if an error
 			 * occured.  */
 			POKE_WORD(SYSARG_ADDR(2), peek_reg(tracee, MODIFIED, SYSARG_5));
 			POKE_WORD(SYSARG_ADDR(3), peek_reg(tracee, MODIFIED, SYSARG_6));
+
+			/* See case PR_bind.  */
+			if (tracee->pending_bind != NULL) {
+				status = finish_socket_bind(tracee, (int) syscall_result);
+				poke_reg(tracee, SYSARG_RESULT, (word_t) status);
+				goto end;
+			}
 
 			status = 0;
 			break;
@@ -566,6 +644,14 @@ void translate_syscall_exit(Tracee *tracee)
 		char path_buf[sizeof("/proc/self/auxv")];
 		Reg path_reg = (syscall_number == PR_open) ? SYSARG_1 : SYSARG_2;
 
+		/* See translate_open_path().  */
+		if (tracee->opened_guest_path != NULL) {
+			if ((int) syscall_result >= 0)
+				remember_fd_path(tracee, tracee->pid, (int) syscall_result,
+						 tracee->opened_guest_path);
+			TALLOC_FREE(tracee->opened_guest_path);
+		}
+
 		if ((int) syscall_result < 0)
 			goto end;
 		if (tracee->execfn_addr == 0)
@@ -598,6 +684,23 @@ void translate_syscall_exit(Tracee *tracee)
 		if ((int) fd != tracee->auxv_fd)
 			goto end;
 
+		/* close(2) is seen only when it happens to stop (see
+		 * the enter stage), so this number may refer to another
+		 * file by now: "/proc/<PID>/auxv" is what the kernel
+		 * reports for "/proc/self/auxv".  */
+		{
+			char link[PATH_MAX];
+			size_t length;
+
+			if (   readlink_proc_pid_fd(tracee->pid, (int) fd, link) < 0
+			    || strncmp(link, "/proc/", strlen("/proc/")) != 0
+			    || (length = strlen(link)) < strlen("/auxv")
+			    || strcmp(link + length - strlen("/auxv"), "/auxv") != 0) {
+				tracee->auxv_fd = -1;
+				goto end;
+			}
+		}
+
 		buf_addr   = peek_reg(tracee, ORIGINAL, SYSARG_2);
 		entry_size = 2 * sizeof_word(tracee);
 
@@ -615,7 +718,8 @@ void translate_syscall_exit(Tracee *tracee)
 			}
 		}
 
-		/* Stay in PTRACE_SYSCALL mode to intercept close(auxv_fd). */
+		/* Stay in PTRACE_SYSCALL mode to intercept the next
+		 * read(2) -- not filtered -- or close(2) of auxv_fd.  */
 		tracee->sysexit_pending = true;
 		tracee->restart_how = PTRACE_SYSCALL;
 		goto end;
@@ -769,6 +873,27 @@ void translate_syscall_exit(Tracee *tracee)
 		status = handle_statx_syscall(tracee, false);
 		break;
 
+	case PR_pipe:
+	case PR_pipe2: {
+		int fds[2];
+
+		if ((int) syscall_result != 0)
+			goto end;
+
+#if defined(ARCH_SH4)
+		/* pipe(2) returns the descriptors in registers there.  */
+		if (syscall_number == PR_pipe)
+			goto end;
+#endif
+
+		if (read_data(tracee, fds, peek_reg(tracee, ORIGINAL, SYSARG_1), sizeof(fds)) < 0)
+			goto end;
+
+		/* See pipe_shadow.c.  */
+		shadow_new_pipe(tracee->pid, fds[0]);
+		goto end;
+	}
+
 	case PR_ioctl:
 		if (peek_reg(tracee, ORIGINAL, SYSARG_2) == _IOW(0x94, 9, int) /* FICLONE */ &&
 				(int) peek_reg(tracee, CURRENT, SYSARG_RESULT) == -EACCES) {
@@ -777,51 +902,23 @@ void translate_syscall_exit(Tracee *tracee)
 		goto end;
 
 	case PR_socket:
-		/* Record the fd we substituted for an AF_NETLINK request.  */
-		if (tracee->pending_fake_netlink_socket) {
-			int fd = (int) peek_reg(tracee, CURRENT, SYSARG_RESULT);
-			if (fd >= 0) {
-				int i;
-				if (tracee->fake_netlink_fds_count < MAX_FAKE_NETLINK_FDS) {
-					/* Avoid duplicates.  */
-					bool present = false;
-					for (i = 0; i < tracee->fake_netlink_fds_count; i++) {
-						if (tracee->fake_netlink_fds[i].fd == fd) {
-							present = true;
-							break;
-						}
-					}
-					if (!present) {
-						struct fake_netlink_socket *sock =
-							&tracee->fake_netlink_fds[tracee->fake_netlink_fds_count++];
-						memset(sock, 0, sizeof(*sock));
-						sock->fd = fd;
-					}
-				}
-			}
-			tracee->pending_fake_netlink_socket = false;
-		}
+		/* Record the fd we substituted for an AF_NETLINK request,
+		 * or the NETLINK_ROUTE socket the host granted as is.  */
+		record_netlink_socket(tracee, (int) syscall_result);
+		goto end;
 
-		/* Same for a NETLINK_ROUTE socket the host granted as is:
-		 * requests sent on it still need the ack emulation when
-		 * the tracee thinks it owns a network namespace.  */
-		if (tracee->pending_real_netlink_socket) {
-			int fd = (int) peek_reg(tracee, CURRENT, SYSARG_RESULT);
-			if (fd >= 0) {
-				int i;
-				if (tracee->netlink_route_fds_count < MAX_NETLINK_ROUTE_FDS) {
-					bool present = false;
-					for (i = 0; i < tracee->netlink_route_fds_count; i++) {
-						if (tracee->netlink_route_fds[i] == fd) {
-							present = true;
-							break;
-						}
-					}
-					if (!present)
-						tracee->netlink_route_fds[tracee->netlink_route_fds_count++] = fd;
-				}
-			}
-			tracee->pending_real_netlink_socket = false;
+	case PR_bind:
+	case PR_connect:
+		/* The substitute of a fake netlink socket was connected
+		 * to PRoot instead.  */
+		if (tracee->pending_netlink_connect)
+			finish_fake_netlink_connect(tracee, (int) peek_reg(tracee, ORIGINAL, SYSARG_1));
+
+		/* The socket was bound to a temporary path, see
+		 * prepare_long_bind().  */
+		if (tracee->pending_bind != NULL) {
+			status = finish_socket_bind(tracee, (int) syscall_result);
+			break;
 		}
 		goto end;
 
@@ -829,8 +926,43 @@ void translate_syscall_exit(Tracee *tracee)
 	case PR_recvmsg:
 		/* Turn the kernel's refusal to reconfigure a network
 		 * namespace the tracee doesn't really have into an ack.  */
-		handle_netlink_reply_exit(tracee, syscall_number);
+		if (syscall_number == PR_recvfrom)
+			handle_netlink_reply_exit(tracee, (int) peek_reg(tracee, ORIGINAL, SYSARG_1), false,
+						  peek_reg(tracee, ORIGINAL, SYSARG_2),
+						  peek_reg(tracee, ORIGINAL, SYSARG_3),
+						  (int) peek_reg(tracee, ORIGINAL, SYSARG_4));
+		else
+			handle_netlink_reply_exit(tracee, (int) peek_reg(tracee, ORIGINAL, SYSARG_1), true,
+						  peek_reg(tracee, ORIGINAL, SYSARG_2), 0,
+						  (int) peek_reg(tracee, ORIGINAL, SYSARG_3));
+
+		/* The guest can reply to the source of the message, see
+		 * translate_recvfrom_exit().  */
+		if (syscall_number == PR_recvfrom)
+			translate_recvfrom_exit(tracee, peek_reg(tracee, ORIGINAL, SYSARG_5),
+						peek_reg(tracee, ORIGINAL, SYSARG_6),
+						(int) syscall_result);
+		else
+			translate_recvmsg_exit(tracee, peek_reg(tracee, ORIGINAL, SYSARG_2),
+					       (int) syscall_result);
 		goto end;
+
+	case PR_recvmmsg:
+	case PR_recvmmsg_time64:
+		/* See case PR_recvfrom.  */
+		translate_recvmmsg_exit(tracee, peek_reg(tracee, ORIGINAL, SYSARG_2),
+					(int) syscall_result);
+		goto end;
+
+	case PR_chroot:
+		/* The kernel made chroot("/") instead, to tell whether
+		 * the tracee may make chroot(2), see the enter stage.  */
+		if ((int) syscall_result != 0 && (int) syscall_result != -EPERM)
+			goto end;
+
+		status = apply_emulated_chroot(tracee, peek_reg(tracee, ORIGINAL, SYSARG_1),
+					       (int) syscall_result == 0);
+		break;
 
 	default:
 		goto end;

@@ -149,22 +149,25 @@ internal fun LyraCodeApp(
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val harness = settings.deepSeekHarnessAccount
     LaunchedEffect(harness, controller) {
-        var previous = harness.view.value.profileId
-        harness.view.map { it.profileId }.distinctUntilChanged().collect { id ->
-            if (id != previous) {
-                previous?.let { controller.stopAccountRequests(setOf(it)) }
+        var previous = harness.accounts.value.keys
+        harness.accounts.map { it.keys }.distinctUntilChanged().collect { ids ->
+            if (ids != previous) {
+                val removed = previous - ids
+                if (removed.isNotEmpty()) controller.stopAccountRequests(removed)
                 controller.reloadProfiles()
-                previous = id
+                previous = ids
             }
         }
     }
     LaunchedEffect(harness, lifecycle) {
-        harness.view.map { state -> state.profileId?.takeIf { state.alert != null } }
-            .distinctUntilChanged().collectLatest { id ->
-                DeepSeekHarnessBalanceWorker.schedule(context.applicationContext, enabled = id != null)
-                if (id != null) lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+        harness.accounts.map { accounts -> accounts.filterValues { it.alert != null }.keys }
+            .distinctUntilChanged().collectLatest { ids ->
+                DeepSeekHarnessBalanceWorker.schedule(context.applicationContext, enabled = ids.isNotEmpty())
+                if (ids.isNotEmpty()) lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
                     while (isActive) {
-                        withContext(Dispatchers.IO) { runCatching { harness.refreshBalance(id, maxAgeMillis = 55_000) } }
+                        withContext(Dispatchers.IO) {
+                            ids.forEach { id -> runCatching { harness.refreshBalance(id, maxAgeMillis = 55_000) } }
+                        }
                         delay(60_000)
                     }
                 }
@@ -231,8 +234,7 @@ internal fun LyraCodeApp(
     val skills = remember(skillsRevision, appSettingsRevision) { settings.installedSkills() }
     var settingsDetailTitle by rememberSaveable { mutableStateOf<String?>(null) }
     var settingsBackRequest by remember { mutableIntStateOf(0) }
-    var externalAccountNotice by rememberSaveable { mutableStateOf<String?>(null) }
-    var externalAccountTarget by rememberSaveable { mutableStateOf("new_api_account") }
+    var externalAccountTarget by rememberSaveable { mutableStateOf<String?>(null) }
     ChatGptUsageDialog(settings, settings.selectedProfile().chatGptAccountId)
     var conversationDetailsExpanded by rememberSaveable { mutableStateOf(false) }
     var showStatsAboutDialog by rememberSaveable { mutableStateOf(false) }
@@ -251,11 +253,9 @@ internal fun LyraCodeApp(
     }
     LaunchedEffect(settings) {
         val attempted = withContext(Dispatchers.IO) {
-            val account = settings.newApiAccount
-            if (account.savedLogin?.autoLogin == true) {
-                runCatching { account.refreshUser() }
-                true
-            } else false
+            val accounts = settings.newApiAccountIds().map(settings::newApiAccount).filter { it.savedLogin?.autoLogin == true }
+            accounts.forEach { account -> runCatching { account.refreshUser() } }
+            accounts.isNotEmpty()
         }
         if (attempted) controller.settingsRevision.intValue++
     }
@@ -487,27 +487,10 @@ internal fun LyraCodeApp(
                             nickname = newNickname
                             avatarPath = newAvatarPath
                         },
-                        onOpenAccount = { notice ->
+                        onOpenAccounts = { channel ->
                             scope.launch {
                                 drawerState.close()
-                                externalAccountNotice = notice
-                                externalAccountTarget = "new_api_account"
-                                selectedPage = PAGE_SETTINGS
-                            }
-                        },
-                        onOpenChatGptAccount = {
-                            scope.launch {
-                                drawerState.close()
-                                externalAccountTarget = "chatgpt_account"
-                                externalAccountNotice = ""
-                                selectedPage = PAGE_SETTINGS
-                            }
-                        },
-                        onOpenDeepSeekHarnessAccount = {
-                            scope.launch {
-                                drawerState.close()
-                                externalAccountTarget = "deepseek_harness_account"
-                                externalAccountNotice = ""
+                                externalAccountTarget = channel
                                 selectedPage = PAGE_SETTINGS
                             }
                         },
@@ -673,9 +656,8 @@ internal fun LyraCodeApp(
                             updateAvailable = aboutUpdateAvailable,
                             onUpdateAvailabilityChange = { aboutUpdateAvailable = it },
                             settingsBackRequest = settingsBackRequest,
-                            externalAccountNotice = externalAccountNotice,
                             externalAccountTarget = externalAccountTarget,
-                            onExternalAccountOpened = { externalAccountNotice = null },
+                            onExternalAccountOpened = { externalAccountTarget = null },
                             updateDownload = updateDownload,
                             externalGitHubAccelerationUrl = startupAccelerationUrl,
                             onExternalGitHubAccelerationClosed = {

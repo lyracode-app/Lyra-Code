@@ -262,8 +262,8 @@ internal class AgentToolSchemaFactory(
             "create_widget",
             "Test a mobile-friendly interactive HTML fragment with inline CSS and vanilla JS. Use for editable charts, calculators and live controls. Fix startup errors and retry. Embed the tested source using the fence header returned by this tool.",
             required = listOf("source" to "string"),
-            optional = listOf("dynamic_height" to "boolean"),
-            propertyDescriptions = mapOf("dynamic_height" to "Expand inline to content height. Omit or set false for a compact scrollable viewport, including scroll-driven pages."),
+            optional = listOf("title" to "string", "dynamic_height" to "boolean"),
+            propertyDescriptions = mapOf("title" to "Optional short, single-line title displayed in the widget header.", "dynamic_height" to "Expand inline to content height. Omit or set false for a compact scrollable viewport, including scroll-driven pages."),
         ))
         .put(chartToolDefinition())
         .put(circuitSymbolsToolDefinition())

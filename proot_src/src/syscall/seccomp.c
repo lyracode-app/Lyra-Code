@@ -339,18 +339,19 @@ static FilteredSysnum proot_sysnums[] = {
 	{ PR_chmod,		0 },
 	{ PR_chown,		0 },
 	{ PR_chown32,		0 },
-	{ PR_chroot,		0 },
+	{ PR_chroot,		FILTER_SYSEXIT },
 	{ PR_clone,		0 },
 	{ PR_clone3,		0 },
-	{ PR_close,		0 },
 	{ PR_connect,		0 },
 	{ PR_creat,		0 },
 	{ PR_recvfrom,		0 },
+	{ PR_recvmmsg,		0 },
+	{ PR_recvmmsg_time64,	0 },
 	{ PR_recvmsg,		0 },
 	{ PR_sendmmsg,		0 },
 	{ PR_sendmsg,		0 },
 	{ PR_sendto,		0 },
-	{ PR_socket,		FILTER_SYSEXIT },
+	{ PR_socket,		0 },
 	{ PR_execve,		FILTER_SYSEXIT },
 	{ PR_execveat,		FILTER_SYSEXIT },
 	{ PR_faccessat,		0 },
@@ -371,7 +372,7 @@ static FilteredSysnum proot_sysnums[] = {
 	{ PR_getxattr,		0 },
 	{ PR_inotify_add_watch,	0 },
 #ifdef __ANDROID__
-	{ PR_ioctl,		FILTER_SYSEXIT },
+	{ PR_ioctl,		0 },
 #endif
 	{ PR_lchown,		0 },
 	{ PR_lchown32,		0 },
@@ -403,9 +404,11 @@ static FilteredSysnum proot_sysnums[] = {
 	{ PR_open_tree_attr,	0 },
 	{ PR_openat,		0 },
 	{ PR_openat2,		0 },
+	{ PR_pipe,		FILTER_SYSEXIT },
+	{ PR_pipe2,		FILTER_SYSEXIT },
 	{ PR_pivot_root,	FILTER_SYSEXIT },
 	{ PR_prctl, 		0 },
-	{ PR_prlimit64,		FILTER_SYSEXIT },
+	{ PR_prlimit64,		0 },
 	{ PR_ptrace,		FILTER_SYSEXIT },
 	{ PR_readlink,		FILTER_SYSEXIT },
 	{ PR_readlinkat,	FILTER_SYSEXIT },
@@ -414,7 +417,7 @@ static FilteredSysnum proot_sysnums[] = {
 	{ PR_renameat,		FILTER_SYSEXIT },
 	{ PR_renameat2,		FILTER_SYSEXIT },
 	{ PR_rmdir,		0 },
-	{ PR_setrlimit,		FILTER_SYSEXIT },
+	{ PR_setrlimit,		0 },
 	{ PR_setxattr,		0 },
 	{ PR_socketcall,	FILTER_SYSEXIT },
 	{ PR_stat,		0 },
@@ -430,7 +433,9 @@ static FilteredSysnum proot_sysnums[] = {
 	{ PR_truncate64,	0 },
 	{ PR_umount,		FILTER_SYSEXIT },
 	{ PR_umount2,		FILTER_SYSEXIT },
-	{ PR_uname,		FILTER_SYSEXIT },
+#if defined(ARCH_X86_64)
+	{ PR_uname,		0 },
+#endif
 	{ PR_unshare,		FILTER_SYSEXIT },
 	{ PR_setns,		FILTER_SYSEXIT },
 	{ PR_unlink,		0 },
@@ -532,36 +537,52 @@ int enable_syscall_filtering(const Tracee *tracee)
 	return 0;
 }
 
+/* The flags the filter of enable_syscall_filtering() associates with
+ * each syscall, see remember_filtered_sysnums().  */
+static word_t filtered_flags[PR_NB_SYSNUM];
+
 /**
- * Return the flags the filter of enable_syscall_filtering() associates
- * with @sysnum for @tracee, ie. the data PTRACE_EVENT_SECCOMP stops of
- * that syscall report: the filter was built from the very same lists.
+ * Remember the flags the filter of enable_syscall_filtering() is
+ * going to associate with each syscall, as it is built from the lists
+ * of PRoot and of the extensions of @tracee.  This must be called by
+ * the tracer before it creates @tracee, the tracee that installs this
+ * filter for itself and all its future children: none of these
+ * children keep the lists of their extensions.
  */
-int filtered_sysnum_flags(const Tracee *tracee, Sysnum sysnum)
+void remember_filtered_sysnums(const Tracee *tracee)
 {
 	Extension *extension;
-	int flags = 0;
 	size_t i;
 
-	for (i = 0; proot_sysnums[i].value != PR_void; i++) {
-		if (proot_sysnums[i].value == sysnum)
-			flags |= proot_sysnums[i].flags;
-	}
+	memset(filtered_flags, 0, sizeof(filtered_flags));
+
+	for (i = 0; proot_sysnums[i].value != PR_void; i++)
+		filtered_flags[proot_sysnums[i].value] |= proot_sysnums[i].flags;
 
 	if (tracee->extensions == NULL)
-		return flags;
+		return;
 
 	LIST_FOREACH(extension, tracee->extensions, link) {
 		if (extension->filtered_sysnums == NULL)
 			continue;
 
-		for (i = 0; extension->filtered_sysnums[i].value != PR_void; i++) {
-			if (extension->filtered_sysnums[i].value == sysnum)
-				flags |= extension->filtered_sysnums[i].flags;
-		}
+		for (i = 0; extension->filtered_sysnums[i].value != PR_void; i++)
+			filtered_flags[extension->filtered_sysnums[i].value] |=
+				extension->filtered_sysnums[i].flags;
 	}
+}
 
-	return flags;
+/**
+ * Return the flags the filter of enable_syscall_filtering() associates
+ * with @sysnum, ie. the data PTRACE_EVENT_SECCOMP stops of that
+ * syscall report, see remember_filtered_sysnums().
+ */
+int filtered_sysnum_flags(Sysnum sysnum)
+{
+	if ((unsigned int) sysnum >= PR_NB_SYSNUM)
+		return 0;
+
+	return filtered_flags[sysnum];
 }
 
 #else
@@ -575,7 +596,11 @@ int enable_syscall_filtering(const Tracee *tracee UNUSED)
 	return 0;
 }
 
-int filtered_sysnum_flags(const Tracee *tracee UNUSED, Sysnum sysnum UNUSED)
+void remember_filtered_sysnums(const Tracee *tracee UNUSED)
+{
+}
+
+int filtered_sysnum_flags(Sysnum sysnum UNUSED)
 {
 	return 0;
 }

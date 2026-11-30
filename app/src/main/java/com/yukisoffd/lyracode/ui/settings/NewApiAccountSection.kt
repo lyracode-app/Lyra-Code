@@ -38,25 +38,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-@Composable
-internal fun NewApiAccountSection(settings: AppSettings, onServicesChanged: () -> Unit, onOpenAccount: (String) -> Unit) {
-    var showLogin by remember { mutableStateOf(false) }
-    val account = settings.newApiAccount
-    KimiMenuRow(
-        leading = { AiLogoBadge(R.drawable.ai_service_newapi, "New API") },
-        title = uiText(R.string.new_api_account),
-        value = if (account.isLoggedIn) {
-            account.user?.optString("display_name")?.ifBlank { account.user?.optString("username").orEmpty() }.orEmpty()
-        } else uiText(R.string.new_api_sign_in_register),
-        onClick = { if (account.isLoggedIn) onOpenAccount("") else showLogin = true },
-    )
-    if (showLogin) NewApiLoginDialog(settings, onServicesChanged,
-        onAuthenticated = { notice -> showLogin = false; onOpenAccount(notice) },
-        onDismiss = { showLogin = false })
-}
-
-internal fun syncNewApiAccountServices(settings: AppSettings): com.yukisoffd.lyracode.data.NewApiSyncResult {
-    val account = settings.newApiAccount
+internal fun syncNewApiAccountServices(settings: AppSettings, account: NewApiAccountClient): com.yukisoffd.lyracode.data.NewApiSyncResult {
     val existing = settings.profiles().firstOrNull { it.id == account.profileId }
     return account.synchronizeService(existing) { profile ->
         val latest = settings.profiles()
@@ -67,15 +49,14 @@ internal fun syncNewApiAccountServices(settings: AppSettings): com.yukisoffd.lyr
 }
 
 @Composable
-internal fun NewApiLoginDialog(settings: AppSettings, onServicesChanged: () -> Unit, onAuthenticated: (String) -> Unit, onDismiss: () -> Unit) {
-    val account = settings.newApiAccount
+internal fun NewApiLoginDialog(settings: AppSettings, account: NewApiAccountClient, onServicesChanged: () -> Unit, onAuthenticated: (String) -> Unit, onDismiss: () -> Unit) {
     val scope = rememberCoroutineScope()
     val uriHandler = LocalUriHandler.current
     var registering by remember { mutableStateOf(false) }
     var siteUrl by remember { mutableStateOf(account.siteUrl.orEmpty()) }
     val site = remember(siteUrl) { NewApiAccountClient.parseSiteUrl(siteUrl) }
     val savedLogin = remember { account.savedLogin }
-    var username by remember { mutableStateOf(savedLogin?.username.orEmpty()) }
+    var username by remember { mutableStateOf(savedLogin?.username ?: account.user?.optString("username").orEmpty()) }
     var password by remember { mutableStateOf(savedLogin?.password.orEmpty()) }
     var rememberCredentials by remember { mutableStateOf(savedLogin != null) }
     var autoLogin by remember { mutableStateOf(savedLogin?.autoLogin == true) }
@@ -109,7 +90,7 @@ internal fun NewApiLoginDialog(settings: AppSettings, onServicesChanged: () -> U
         }
     }
     fun synchronize(): String {
-        val result = syncNewApiAccountServices(settings)
+        val result = syncNewApiAccountServices(settings, account)
         return if (result.warnings.isEmpty()) syncedText else "$partialText\n${result.warnings.joinToString("\n")}"
     }
     fun afterLogin(): String {

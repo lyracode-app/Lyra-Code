@@ -46,7 +46,7 @@ class DeepSeekHarnessAccountClientTest {
     ): DeepSeekHarnessAccountClient {
         val transport = OkHttpClient.Builder().addInterceptor { handle(it.request()) }.build()
         return DeepSeekHarnessAccountClient(store, DeepSeekHarnessHttp(transport, "test") { "zh-TW" },
-            "android-test", "android test", post, clear)
+            "android-test", "android test", { _, alert, amount -> post(alert, amount) }, { clear() })
     }
 
     private fun payload(data: JSONObject) =
@@ -62,7 +62,7 @@ class DeepSeekHarnessAccountClientTest {
     @Test fun browserAuthorizationValidatesStateExchangesPkceAndPersistsDedicatedGrant() = runTest {
         Dispatchers.setMain(Dispatchers.Unconfined)
         try {
-            val store = Store()
+            val store = storeWithGrant()
             var initial: JSONObject? = null
             var callback: FutureTask<String>? = null
             val client = client(store) { request ->
@@ -86,7 +86,7 @@ class DeepSeekHarnessAccountClientTest {
                         assertEquals(initial!!.getString("redirect_uri"), body.getString("redirect_uri"))
                         assertEquals("fixture-code", body.getString("code"))
                         assertEquals("android-test", body.getString("device_model"))
-                        reply(request, payload(JSONObject().put("token", verifierToken)
+                        reply(request, payload(JSONObject().put("token", "second-fixture-grant")
                             .put("authorized_url", "https://platform.deepseek.com/dsh/authorized?result=ok")
                             .put("user", JSONObject().put("mobile", "138****0000"))))
                     }
@@ -114,17 +114,22 @@ class DeepSeekHarnessAccountClientTest {
             }
             assertEquals("https://platform.deepseek.com/dsh/authorized?result=ok&login_source=web",
                 callback!!.get(10, TimeUnit.SECONDS))
-            assertEquals(id, client.view.value.profileId)
-            assertEquals("138****0000", client.view.value.user?.contact)
+            assertEquals(setOf(id, profileId), client.accounts.value.keys)
+            assertEquals("138****0000", client.accounts.value[id]?.user?.contact)
             val resumed = client(store)
-            assertEquals(id, resumed.view.value.profileId)
+            assertEquals(setOf(id, profileId), resumed.accounts.value.keys)
             val modelRequest = Request.Builder().url(DeepSeekHarnessProtocol.MESSAGES)
                 .header("Authorization", "Bearer generic-key").header("x-api-key", "generic-key")
                 .post("{}".toRequestBody()).build()
             val authorized = resumed.authorize(id, modelRequest)
-            assertEquals(verifierToken, authorized.header(DeepSeekHarnessProtocol.TOKEN_HEADER))
+            assertEquals("second-fixture-grant", authorized.header(DeepSeekHarnessProtocol.TOKEN_HEADER))
             assertNull(authorized.header("Authorization"))
             assertNull(authorized.header("x-api-key"))
+            resumed.reject(id)
+            val remaining = client(store)
+            assertEquals(setOf(profileId), remaining.accounts.value.keys)
+            assertEquals(verifierToken, remaining.authorize(profileId, modelRequest).header(DeepSeekHarnessProtocol.TOKEN_HEADER))
+            assertTrue(runCatching { remaining.authorize(id, modelRequest) }.isFailure)
             assertTrue(runCatching { resumed.authorize(id, modelRequest.newBuilder().url("https://example.org").build()) }.isFailure)
         } finally { Dispatchers.resetMain() }
     }
@@ -153,22 +158,22 @@ class DeepSeekHarnessAccountClientTest {
         var client = newClient()
         client.configureAlert(profileId, HarnessCurrency.CNY, "5.00".toBigDecimal())
         client.refreshBalance(profileId)
-        assertFalse(client.view.value.alert!!.notified)
+        assertFalse(client.accounts.value.getValue(profileId).alert!!.notified)
         permission = true
         client.refreshBalance(profileId)
         assertEquals(1, posts)
         client = newClient()
-        assertTrue(client.view.value.alert!!.notified)
+        assertTrue(client.accounts.value.getValue(profileId).alert!!.notified)
         bonus = "10000000"
         recharge = null
         client.refreshBalance(profileId)
-        assertTrue(client.view.value.alert!!.notified)
+        assertTrue(client.accounts.value.getValue(profileId).alert!!.notified)
         recharge = "4.50"
         client.refreshBalance(profileId)
         assertEquals(1, posts)
         recharge = "5.0000000000000000"
         client.refreshBalance(profileId)
-        assertFalse(client.view.value.alert!!.notified)
+        assertFalse(client.accounts.value.getValue(profileId).alert!!.notified)
         recharge = "0E-16"
         client.refreshBalance(profileId)
         assertEquals(2, posts)
@@ -183,13 +188,12 @@ class DeepSeekHarnessAccountClientTest {
         }
         client.configureAlert(profileId, HarnessCurrency.CNY, "5".toBigDecimal())
         assertTrue(runCatching { client.refreshBalance(profileId) }.isFailure)
-        assertEquals(profileId, client.view.value.profileId)
-        assertFalse(client.view.value.alert!!.notified)
+        assertTrue(profileId in client.accounts.value)
+        assertFalse(client.accounts.value.getValue(profileId).alert!!.notified)
         status = 401
         assertTrue(runCatching { client.refreshBalance(profileId) }.exceptionOrNull() is HarnessAuthExpired)
-        assertNull(client.view.value.profileId)
-        assertNull(client.view.value.alert)
-        assertNull(client(store).view.value.profileId)
+        assertTrue(client.accounts.value.isEmpty())
+        assertTrue(client(store).accounts.value.isEmpty())
     }
 
     @Test fun blockedInitializationReportsPlatformStatusBeforeOpeningBrowser() = runTest {
@@ -215,7 +219,7 @@ class DeepSeekHarnessAccountClientTest {
             assertEquals(failure, error.failure)
             assertEquals(status, error.status)
             assertEquals(1, requests)
-            assertNull(account.view.value.profileId)
+            assertTrue(account.accounts.value.isEmpty())
         }
     }
 }

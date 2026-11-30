@@ -49,6 +49,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.yukisoffd.lyracode.data.AppSettings
+import com.yukisoffd.lyracode.data.NewApiAccountClient
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -57,8 +58,7 @@ import java.text.NumberFormat
 
 /** Content of a Settings child route; account information is never presented in a dialog. */
 @Composable
-internal fun NewApiAccountPage(settings: AppSettings, initialNotice: String, onServicesChanged: () -> Unit, onSignedOut: () -> Unit) {
-    val account = settings.newApiAccount
+internal fun NewApiAccountPage(settings: AppSettings, account: NewApiAccountClient, initialNotice: String, onServicesChanged: () -> Unit, onSignedOut: () -> Unit) {
     val scope = rememberCoroutineScope()
     val uriHandler = LocalUriHandler.current
     var revision by remember { mutableIntStateOf(0) }
@@ -98,7 +98,7 @@ internal fun NewApiAccountPage(settings: AppSettings, initialNotice: String, onS
             runAction { account.refreshUser(); entryNotice }
         }
     }
-    if (showLogin) NewApiLoginDialog(settings, onServicesChanged,
+    if (showLogin) NewApiLoginDialog(settings, account, onServicesChanged,
         onAuthenticated = { message -> showLogin = false; notice = message; failed = false; revision++ },
         onDismiss = { showLogin = false; revision++ })
 
@@ -181,7 +181,7 @@ internal fun NewApiAccountPage(settings: AppSettings, initialNotice: String, onS
                 }
             }
             Button(enabled = !busy, modifier = Modifier.fillMaxWidth(), onClick = { runAction {
-                val result = syncNewApiAccountServices(settings)
+                val result = syncNewApiAccountServices(settings, account)
                 if (result.warnings.isEmpty()) syncedText else "$partialText\n${result.warnings.joinToString("\n")}"
             } }) {
                 Icon(Icons.Default.Sync, null, Modifier.padding(end = 8.dp).size(18.dp))

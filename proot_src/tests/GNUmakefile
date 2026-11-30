@@ -111,13 +111,45 @@ check-test-7e1d4c2a.c: test-7e1d4c2a
 	$(call check_c,$<,$(PROOT) ./$<)
 	$(call check_c,$<,env PROOT_NO_SECCOMP=1 $(PROOT) ./$<)
 
+# Without -0, chroot(2) is permitted to root only.
 check-test-4c9e2b17.c: test-4c9e2b17
-	$(call check_c,$<,$(PROOT) -0 -b /proc ./$<)
-	$(call check_c,$<,env PROOT_NO_SECCOMP=1 $(PROOT) -0 -b /proc ./$<)
+	$(call check_c,$<,$(PROOT) -0 -b /proc ./$< -0)
+	$(call check_c,$<,env PROOT_NO_SECCOMP=1 $(PROOT) -0 -b /proc ./$< -0)
+	$(call check_c,$<,$(PROOT) -b /proc ./$<)
+	$(call check_c,$<,env PROOT_NO_SECCOMP=1 $(PROOT) -b /proc ./$<)
 
 check-test-6b2f0d58.c: test-6b2f0d58
 	$(call check_c,$<,$(PROOT) -b /proc ./$<)
 	$(call check_c,$<,env PROOT_NO_SECCOMP=1 $(PROOT) -b /proc ./$<)
+
+check-test-73e09cd8.c: test-73e09cd8
+	$(call check_c,$<,$(PROOT) -0 -b /proc ./$<)
+	$(call check_c,$<,env PROOT_NO_SECCOMP=1 $(PROOT) -0 -b /proc ./$<)
+
+check-test-b1d5a7e3.c: test-b1d5a7e3
+	$(call check_c,$<,$(PROOT) -b /proc ./$<)
+	$(call check_c,$<,env PROOT_NO_SECCOMP=1 $(PROOT) -0 -b /proc ./$<)
+
+# In a guest rootfs, as proot-distro does, and in the host one.
+check-test-423b0f9d.c: $(ROOTFS)/bin/test-423b0f9d test-423b0f9d setup
+	$(call check_c,test-423b0f9d,$(PROOT) -b /proc -r $(ROOTFS) /bin/test-423b0f9d)
+	$(call check_c,test-423b0f9d,env PROOT_NO_SECCOMP=1 $(PROOT) -0 -b /proc -r $(ROOTFS) /bin/test-423b0f9d)
+	$(call check_c,test-423b0f9d,$(PROOT) -b /proc ./test-423b0f9d)
+
+check-test-a28246f8.c: $(ROOTFS)/bin/test-a28246f8 test-a28246f8 setup
+	$(call check_c,test-a28246f8,$(PROOT) -b /proc -r $(ROOTFS) /bin/test-a28246f8)
+	$(call check_c,test-a28246f8,env PROOT_NO_SECCOMP=1 $(PROOT) -0 -b /proc -r $(ROOTFS) /bin/test-a28246f8)
+	$(call check_c,test-a28246f8,$(PROOT) -b /proc ./test-a28246f8)
+
+check-test-83a7de63.c: $(ROOTFS)/bin/test-83a7de63 test-83a7de63 setup
+	$(call check_c,test-83a7de63,$(PROOT) -b /proc -r $(ROOTFS) /bin/test-83a7de63)
+	$(call check_c,test-83a7de63,env PROOT_NO_SECCOMP=1 $(PROOT) -0 -b /proc -r $(ROOTFS) /bin/test-83a7de63)
+	$(call check_c,test-83a7de63,$(PROOT) -b /proc ./test-83a7de63)
+
+# A binding at a name ending with a dot.  The chroot(2) check needs -0.
+check-test-6ed19497.c: $(ROOTFS)/bin/test-6ed19497 setup
+	$(call check_c,test-6ed19497,$(PROOT) -b /proc -b $(ROOTFS)/bin:/bin. -r $(ROOTFS) /bin/test-6ed19497)
+	$(call check_c,test-6ed19497,env PROOT_NO_SECCOMP=1 $(PROOT) -0 -b /proc -b $(ROOTFS)/bin:/bin. -r $(ROOTFS) /bin/test-6ed19497 -0)
 
 check_c = $(Q)if [ -e $< ]; then			\
 		$(2) $(silently); $(call check,$(1))	\
@@ -146,7 +178,7 @@ ROOTFS_BIN = $(ROOTFS)/bin/true $(ROOTFS)/bin/false    				 \
        $(ROOTFS)/bin/exec-m32-sgid $(ROOTFS)/bin/getresuid $(ROOTFS)/bin/getresgid \
        $(ROOTFS)/bin/open_nofollow $(ROOTFS)/bin/fchmodat2 \
        $(ROOTFS)/bin/open_tree $(ROOTFS)/bin/fork_regs $(ROOTFS)/bin/statx \
-       $(ROOTFS)/bin/statx-m32 $(ROOTFS)/bin/unix_socket
+       $(ROOTFS)/bin/statx-m32 $(ROOTFS)/bin/unix_socket $(ROOTFS)/bin/fd_reuse
 
 ROOTFS_DIR = $(ROOTFS)/bin $(ROOTFS)/tmp
 
@@ -252,6 +284,21 @@ test-4c9e2b17: test-4c9e2b17.c
 	$(Q)$(CC) $< -o $@ $(silently) || true
 
 test-6b2f0d58: test-6b2f0d58.c
+	$(Q)$(CC) $< -o $@ $(silently) || true
+
+test-73e09cd8: test-73e09cd8.c
+	$(Q)$(CC) $< -o $@ $(silently) || true
+
+test-b1d5a7e3: test-b1d5a7e3.c
+	$(Q)$(CC) $< -o $@ $(silently) || true
+
+test-423b0f9d: test-423b0f9d.c
+	$(Q)$(CC) $< -o $@ $(silently) || true
+
+test-a28246f8: test-a28246f8.c
+	$(Q)$(CC) $< -o $@ $(silently) || true
+
+test-83a7de63: test-83a7de63.c
 	$(Q)$(CC) $< -o $@ $(silently) || true
 
 ######################################################################

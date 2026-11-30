@@ -20,14 +20,14 @@ Corresponding source and upstream chain:
 
 Binary provenance for this build:
 - Source: https://github.com/Soffd/proot
-- Source commit: 851fc3c4cc81b9852467ba2890d0cf621033424a (main, including master through 3c6912e)
+- Source commit: c5350123d8646fbd844241e81e754ddd009789be (main, including master through c0b2d09)
 - Build targets: aarch64-linux-android24, x86_64-linux-android24
-- PRoot version: 5.1.107.100-lyra.7
+- PRoot version: 5.1.107.100-lyra.8
 - Toolchain: Android NDK 29.0.14206865; CMake 3.22.1; static talloc 2.5.0
 - Configuration: external loader, ARG_MAX=131072, libandroid-shmem disabled
-- arm64-v8a/libproot_exec.so SHA-256: 7ef9a2ea7130791f66f8e0d903fea69043a83175791269b8414130abf78725e7
+- arm64-v8a/libproot_exec.so SHA-256: 50f966627d5344d145fef4a378b028904ccf8690df61764f6904025384dfacb0
 - arm64-v8a/libproot_loader.so SHA-256: 825d0362db3319c2b3ed3b75fe300287c0f9eeb7f2427ceb05a4a004ad33ed12
-- x86_64/libproot_exec.so SHA-256: 97fcc734d0a882f7ee8b5ccba39d4cc977f41b8fc2d18ffaf483bb793b05ce9a
+- x86_64/libproot_exec.so SHA-256: d9dd160062cc8b7c3d64dcfc5c9556e0677e69b2d4d420e522f36a77c0db56bb
 - x86_64/libproot_loader.so SHA-256: 61b2dd1a858caddbab4647c519cfe0c23bbd2d47981358b9cc6ae818e79e6869
 
 The executable statically links talloc 2.5.0, copyright its respective Samba contributors, under LGPL-3.0-or-later. Its source and license material are included with the maintained corresponding source. The resulting combined binary is conveyed under GPLv3 as part of this AGPL-v3 application distribution.

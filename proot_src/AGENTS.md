@@ -115,8 +115,7 @@ You are obligated to STRICTLY follow these rules:
   Wrap each line of the commit body at 72 characters.
 
   Add `Co-Authored-By` footer with explanation who you are. If that's not
-  possible for some reason, include `Assisted-By: LLM` instead. This is
-  mandatory.
+  possible for some reason, include `Co-Authored-By: LLM <name@example.com>` instead. For example `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`、`Co-authored-by: GPT-6.2 Astra <codex@openai.com>` This is mandatory. If you are not sure of your model name, you should stop and ask the user.
 
   Do not include `Claude-Session` or similar reference.
 

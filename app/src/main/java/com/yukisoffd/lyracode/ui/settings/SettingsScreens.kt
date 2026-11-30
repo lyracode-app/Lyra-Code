@@ -123,8 +123,7 @@ internal fun SettingsScreen(
     onUpdateAvailabilityChange: (Boolean) -> Unit,
     updateDownload: UpdateDownload,
     settingsBackRequest: Int,
-    externalAccountNotice: String?,
-    externalAccountTarget: String = "new_api_account",
+    externalAccountTarget: String?,
     onExternalAccountOpened: () -> Unit,
     externalGitHubAccelerationUrl: String?,
     onExternalGitHubAccelerationClosed: () -> Unit,
@@ -136,7 +135,9 @@ internal fun SettingsScreen(
     var showUnsupportedDevice by rememberSaveable { mutableStateOf(false) }
     var detail by rememberSaveable { mutableStateOf<String?>(null) }
     var accountNotice by rememberSaveable { mutableStateOf("") }
-    var accountPageVersion by rememberSaveable { mutableIntStateOf(0) }
+    var newApiSelectedId by rememberSaveable { mutableStateOf("session") }
+    var harnessSelectedId by rememberSaveable { mutableStateOf<String?>(null) }
+    var chatGptSignInFromDetail by rememberSaveable { mutableStateOf(false) }
     var chatGptSelectedAccountId by rememberSaveable { mutableStateOf(settings.selectedProfile().chatGptAccountId) }
     var chatGptSignInAccountId by rememberSaveable { mutableStateOf("") }
     var chatGptAccountNotice by rememberSaveable { mutableStateOf("") }
@@ -169,8 +170,11 @@ internal fun SettingsScreen(
         )
     }
     fun previousDetail(current: String?): String? = when (current) {
-        "new_api_account", "chatgpt_account", "deepseek_harness_account" -> "profile"
-        "chatgpt_sign_in" -> "chatgpt_account"
+        "new_api_accounts", "chatgpt_accounts", "deepseek_harness_accounts" -> "profile"
+        "new_api_account" -> "new_api_accounts"
+        "deepseek_harness_account" -> "deepseek_harness_accounts"
+        "chatgpt_account" -> "chatgpt_accounts"
+        "chatgpt_sign_in" -> if (chatGptSignInFromDetail) "chatgpt_account" else "chatgpt_accounts"
         "mcp_tools" -> "mcp"
         "mcp_tool_detail" -> "mcp_tools"
         "web_search_blacklist", "deepseek_search", "deepseek_fetch" -> "web_search"
@@ -219,10 +223,8 @@ internal fun SettingsScreen(
             detail = "github_acceleration"
         }
     }
-    LaunchedEffect(externalAccountNotice) {
-        if (externalAccountNotice != null) {
-            accountNotice = externalAccountNotice
-            accountPageVersion++
+    LaunchedEffect(externalAccountTarget) {
+        if (externalAccountTarget != null) {
             detail = externalAccountTarget
             onExternalAccountOpened()
         }
@@ -315,27 +317,42 @@ internal fun SettingsScreen(
                     scroll = target !in setOf("model", "prompts", "memories", "licenses", "about", "developer_wall", "device", "font", "font_library", "github_acceleration", "floating_page"),
                 ) {
                     when (target) {
-                    "profile" -> ProfileSettingsSummary(
-                        settings, controller::reloadProfiles,
-                        onOpenChatGptAccount = { detail = "chatgpt_account" },
-                        onOpenDeepSeekHarnessAccount = { detail = "deepseek_harness_account" },
-                    ) { notice ->
+                    "profile" -> ProfileSettingsSummary(settings) { detail = it }
+                    "new_api_accounts" -> NewApiAccountList(settings, controller.settingsRevision.intValue, controller::reloadProfiles) { id, notice ->
+                        newApiSelectedId = id
                         accountNotice = notice
-                        accountPageVersion++
                         detail = "new_api_account"
                     }
-                    "new_api_account" -> key(accountPageVersion) {
-                        NewApiAccountPage(settings, accountNotice, controller::reloadProfiles) {
-                            accountNotice = ""
-                            detail = "profile"
-                        }
+                    "new_api_account" -> {
+                        val account = remember(settings, newApiSelectedId) { settings.newApiAccount(newApiSelectedId) }
+                        NewApiAccountPage(settings, account, accountNotice, controller::reloadProfiles) { detail = "new_api_accounts" }
                     }
-                    "deepseek_harness_account" -> DeepSeekHarnessAccountPage(settings, controller::reloadProfiles)
+                    "deepseek_harness_accounts" -> DeepSeekHarnessAccountList(settings) { id ->
+                        harnessSelectedId = id
+                        detail = "deepseek_harness_account"
+                    }
+                    "deepseek_harness_account" -> DeepSeekHarnessAccountPage(settings, harnessSelectedId,
+                        onSignedIn = { harnessSelectedId = it }, onSignedOut = { detail = "deepseek_harness_accounts" },
+                        onServicesChanged = controller::reloadProfiles)
+                    "chatgpt_accounts" -> ChatGptAccountList(settings, onAdd = {
+                        chatGptSignInFromDetail = false
+                        chatGptSignInAccountId = ""
+                        detail = "chatgpt_sign_in"
+                    }) { id, signedIn ->
+                        chatGptSelectedAccountId = id
+                        chatGptSignInAccountId = id
+                        chatGptSignInFromDetail = false
+                        detail = if (signedIn) "chatgpt_account" else "chatgpt_sign_in"
+                    }
                     "chatgpt_account" -> ChatGptAccountPage(
                         settings = settings, onServicesChanged = controller::reloadProfiles,
                         onBeforeSignOut = controller::stopChatGptAccountRequests,
-                        selectedAccountId = chatGptSelectedAccountId, onSelectAccount = { chatGptSelectedAccountId = it },
-                        onOpenSignIn = { accountId -> chatGptSignInAccountId = accountId; detail = "chatgpt_sign_in" },
+                        selectedAccountId = chatGptSelectedAccountId,
+                        onOpenSignIn = { accountId ->
+                            chatGptSignInFromDetail = true
+                            chatGptSignInAccountId = accountId
+                            detail = "chatgpt_sign_in"
+                        },
                         initialNotice = chatGptAccountNotice, initialNoticeFailed = chatGptAccountNoticeFailed,
                         onNoticeConsumed = { chatGptAccountNotice = ""; chatGptAccountNoticeFailed = false },
                     )
@@ -691,7 +708,7 @@ internal fun SettingsScreen(
                         EnterTransition.None togetherWith ExitTransition.None
                     } else {
                         val forward = when {
-                            initialState == "new_api_account" && targetState == "profile" -> false
+                            initialState != null && previousDetail(initialState) == targetState -> false
                             initialState == "github_acceleration" -> false
                             initialState == "update_management" && targetState == "about" -> false
                             initialState in setOf("update_channels", "update_manifest", "update_prompts") && targetState == "update_management" -> false
@@ -764,9 +781,9 @@ internal fun SettingsDetailPage(
 
 internal fun settingsDetailTitle(context: Context, detail: String): String = when (detail) {
     "profile" -> context.getString(R.string.detail_profile)
-    "new_api_account" -> context.getString(R.string.new_api_account)
-    "deepseek_harness_account" -> context.getString(R.string.harness_account_name)
-    "chatgpt_account" -> context.getString(R.string.chatgpt_account_title)
+    "new_api_accounts", "new_api_account" -> context.getString(R.string.new_api_account)
+    "deepseek_harness_accounts", "deepseek_harness_account" -> context.getString(R.string.harness_account_name)
+    "chatgpt_accounts", "chatgpt_account" -> context.getString(R.string.chatgpt_account_title)
     "chatgpt_sign_in" -> context.getString(R.string.chatgpt_sign_in_title)
     "model" -> context.getString(R.string.detail_model)
     "topic_summary_model" -> context.getString(R.string.detail_topic_summary_model)

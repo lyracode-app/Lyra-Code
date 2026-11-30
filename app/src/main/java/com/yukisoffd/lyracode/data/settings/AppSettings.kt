@@ -972,20 +972,23 @@ class AppSettings(context: Context) {
             val array = JSONArray(raw)
             List(array.length()) { ApiProfileJson.decode(array.getJSONObject(it), DEFAULT_BASE_URL, DEFAULT_MODEL, "OpenAI") }
         }.getOrDefault(emptyList())
-        val harnessId = deepSeekHarnessAccount.view.value.profileId
-        val profiles = stored.filter { !it.isDeepSeekHarness || it.id == harnessId }.ifEmpty { listOf(defaultProfile()) }
-        return if (harnessId == null || profiles.any { it.id == harnessId }) profiles
-        else profiles + ApiProfile(
-            id = harnessId,
-            name = DeepSeekHarnessProtocol.NAME,
-            apiKey = "",
-            baseUrl = DeepSeekHarnessProtocol.BASE,
-            chatPath = ApiProfile.DEFAULT_ANTHROPIC_CHAT_PATH,
-            apiFormat = ApiProfile.API_FORMAT_ANTHROPIC,
-            selectedModel = DeepSeekHarnessProtocol.bundledModels.first(),
-            savedModels = DeepSeekHarnessProtocol.bundledModels,
-            gzipRequestBodies = false,
-        )
+        val harnessAccounts = deepSeekHarnessAccount.accounts.value
+        val profiles = stored.filter { !it.isDeepSeekHarness || it.id in harnessAccounts }.ifEmpty { listOf(defaultProfile()) }
+        val missing = harnessAccounts - profiles.map { it.id }.toSet()
+        return profiles + missing.map { (id, account) ->
+            val label = account.user?.contact.orEmpty().ifBlank { account.user?.name.orEmpty() }.ifBlank { id.takeLast(8) }
+            ApiProfile(
+                id = id,
+                name = "${DeepSeekHarnessProtocol.NAME} · $label",
+                apiKey = "",
+                baseUrl = DeepSeekHarnessProtocol.BASE,
+                chatPath = ApiProfile.DEFAULT_ANTHROPIC_CHAT_PATH,
+                apiFormat = ApiProfile.API_FORMAT_ANTHROPIC,
+                selectedModel = DeepSeekHarnessProtocol.bundledModels.first(),
+                savedModels = DeepSeekHarnessProtocol.bundledModels,
+                gzipRequestBodies = false,
+            )
+        }
     }
 
     fun saveProfiles(profiles: List<ApiProfile>, selectedProfileId: String? = null) {
@@ -1007,14 +1010,37 @@ class AppSettings(context: Context) {
     internal val deepSeekHarnessAccount: DeepSeekHarnessAccountClient
         get() = DeepSeekHarnessAccountClient.get(appContext)
 
-    internal val newApiAccount: NewApiAccountClient by lazy {
-        val accountPrefs = createSecurePrefs("lyra_new_api_account")
-        NewApiAccountClient(object : NewApiAccountStore {
-            override val supportsRememberedLogin = accountPrefs is EncryptedSharedPreferences
+    private val newApiPrefs by lazy { createSecurePrefs("lyra_new_api_account") }
+
+    private val newApiClients = mutableMapOf<String, NewApiAccountClient>()
+
+    // "session" is the original account slot. Keep it in the same backup-excluded preference file.
+    internal fun newApiAccountIds(): List<String> =
+        newApiPrefs.all.keys.filter { it == "session" || it.startsWith("session:") }.sorted()
+
+    internal fun newApiAccount(id: String): NewApiAccountClient = synchronized(newApiClients) {
+        newApiClients[id]?.let { return@synchronized it }
+        val prefs = newApiPrefs
+        lateinit var client: NewApiAccountClient
+        client = NewApiAccountClient(object : NewApiAccountStore {
+            override val supportsRememberedLogin = prefs is EncryptedSharedPreferences
             override var state: String
-                get() = accountPrefs.getString("session", "").orEmpty()
-                set(value) { check(accountPrefs.edit().putString("session", value).commit()) { "Unable to save account session" } }
+                get() = prefs.getString(id, "").orEmpty()
+                set(value) {
+                    val session = JSONObject(value)
+                    val keep = session.optString("access_token").isNotBlank() || session.optBoolean("legacy_session") ||
+                        session.has("user") || session.has("saved_login")
+                    // A cancelled registration or unfinished two-factor challenge is only a draft.
+                    val editor = prefs.edit()
+                    if (keep) editor.putString(id, value) else editor.remove(id)
+                    synchronized(newApiClients) {
+                        check(editor.commit()) { "Unable to save account session" }
+                        if (keep) newApiClients[id] = client else newApiClients.remove(id)
+                    }
+                }
         })
+        if (prefs.contains(id)) newApiClients[id] = client
+        client
     }
 
     var selectedApiProfileId: String

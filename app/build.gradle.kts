@@ -96,9 +96,9 @@ val packagedAbis = listOf("arm64-v8a", "armeabi-v7a", "x86_64", "x86")
 
 val bundledProotRuntimeDir = layout.projectDirectory.dir("src/debianRuntime/jniLibs")
 val bundledProotRuntimeHashes = mapOf(
-    "arm64-v8a/libproot_exec.so" to "7ef9a2ea7130791f66f8e0d903fea69043a83175791269b8414130abf78725e7",
+    "arm64-v8a/libproot_exec.so" to "50f966627d5344d145fef4a378b028904ccf8690df61764f6904025384dfacb0",
     "arm64-v8a/libproot_loader.so" to "825d0362db3319c2b3ed3b75fe300287c0f9eeb7f2427ceb05a4a004ad33ed12",
-    "x86_64/libproot_exec.so" to "97fcc734d0a882f7ee8b5ccba39d4cc977f41b8fc2d18ffaf483bb793b05ce9a",
+    "x86_64/libproot_exec.so" to "d9dd160062cc8b7c3d64dcfc5c9556e0677e69b2d4d420e522f36a77c0db56bb",
     "x86_64/libproot_loader.so" to "61b2dd1a858caddbab4647c519cfe0c23bbd2d47981358b9cc6ae818e79e6869",
 )
 

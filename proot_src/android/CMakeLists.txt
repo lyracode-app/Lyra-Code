@@ -19,7 +19,7 @@ get_filename_component(PROOT_SOURCE_DIR "${CMAKE_CURRENT_LIST_DIR}/../src" REALP
 set(TALLOC_SOURCE_DIR "${CMAKE_CURRENT_LIST_DIR}/../talloc-2.5.0" CACHE PATH
     "Path to the unpacked talloc 2.5.0 source tree")
 get_filename_component(TALLOC_SOURCE_DIR "${TALLOC_SOURCE_DIR}" REALPATH)
-set(PROOT_VERSION "5.1.107.100-lyra.7" CACHE STRING "Version embedded in proot --version")
+set(PROOT_VERSION "5.1.107.100-lyra.8" CACHE STRING "Version embedded in proot --version")
 
 if(NOT EXISTS "${TALLOC_SOURCE_DIR}/talloc.c" OR
    NOT EXISTS "${TALLOC_SOURCE_DIR}/talloc.h" OR
@@ -194,6 +194,7 @@ set(PROOT_SOURCES
     syscall/socket.c
     syscall/heap.c
     syscall/rlimit.c
+    syscall/netlink_fds.c
     syscall/pipe_shadow.c
     tracee/tracee.c
     tracee/mem.c
@@ -208,7 +209,6 @@ set(PROOT_SOURCES
     extension/ashmem_memfd/ashmem_memfd.c
     extension/kompat/kompat.c
     extension/fake_id0/chown.c
-    extension/fake_id0/chroot.c
     extension/fake_id0/getsockopt.c
     extension/fake_id0/sendmsg.c
     extension/fake_id0/socket.c

@@ -53,4 +53,8 @@
     <string name="new_api_secure_storage_unavailable">Encrypted storage is unavailable on this device. You can sign in, but credentials cannot be remembered.</string>
     <string name="new_api_site_url">New API site URL</string>
     <string name="new_api_invalid_site_url">Enter a site URL beginning with https:// or http://.</string>
+    <string name="third_party_add_account">Add account</string>
+    <string name="third_party_saved_accounts">Saved accounts</string>
+    <string name="third_party_no_accounts">No accounts added yet</string>
+    <string name="third_party_storage_unavailable">Could not load saved accounts.</string>
 </resources>

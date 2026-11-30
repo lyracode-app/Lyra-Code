@@ -1,3 +1,18 @@
+# Lyra .8 validation (2026-11-30)
+
+Fresh Android API 24 builds from the application source mirror reproduced
+both packaged executable/loader pairs byte-for-byte with NDK 29.0.14206865.
+All four files have the expected ELF64 architecture and 16 KB LOAD alignment.
+Both executables use the Android 64-bit linker. Both static loaders match
+the previous release.
+
+On the API 36 x86_64 emulator, the installed debug APK passed the application
+runtime harness with PRoot seccomp enabled and disabled. This includes
+descriptor-based bind mounts, guest chroot, getcwd over a mount, long Unix
+socket cleanup, signal exit status 143 and sibling-loader discovery. The
+kernel and app policy limited namespace-map reads, memfd reopens and the
+outer-filter statx check. ARM64 execution was not tested on a device.
+
 # Lyra .7 validation (2026-11-20)
 
 The NDK API 24 build of both ARM64 and x86_64 executable/loader pairs

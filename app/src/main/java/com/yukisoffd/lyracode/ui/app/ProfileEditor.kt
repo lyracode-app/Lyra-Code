@@ -86,10 +86,7 @@ internal fun ProfileEditDialog(
     avatarPath: String?,
     onDismiss: () -> Unit,
     onSaved: (String, String?) -> Unit,
-    onServicesChanged: () -> Unit = {},
-    onOpenAccount: (String) -> Unit = {},
-    onOpenChatGptAccount: () -> Unit = {},
-    onOpenDeepSeekHarnessAccount: () -> Unit = {},
+    onOpenAccounts: (String) -> Unit,
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
@@ -177,9 +174,7 @@ internal fun ProfileEditDialog(
                     Slider(value = offsetY, onValueChange = { offsetY = it }, valueRange = -1f..1f)
                 }
                 KimiSectionLabel(context.getString(R.string.third_party_accounts))
-                KimiCardBox { NewApiAccountSection(settings, onServicesChanged, onOpenAccount) }
-                KimiCardBox { ChatGptAccountSection(settings, onOpenChatGptAccount) }
-                KimiCardBox { DeepSeekHarnessAccountSection(settings, onOpenDeepSeekHarnessAccount) }
+                ThirdPartyAccountChannels(onOpenAccounts)
             }
         },
         confirmButton = {
