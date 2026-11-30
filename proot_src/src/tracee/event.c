@@ -62,14 +62,6 @@
 static bool seccomp_after_ptrace_enter = false;
 static bool seccomp_ptrace_event_supported = false;
 
-/* Whether the kernel lets PTRACE_GETEVENTMSG read the message of the
- * last ptrace event, see handle_tracee_event().  */
-static enum {
-	EVENTMSG_UNKNOWN = 0,
-	EVENTMSG_RELIABLE,
-	EVENTMSG_LOST,
-} eventmsg_state = EVENTMSG_UNKNOWN;
-
 /**
  * Return true if the running kernel is new enough to generate
  * PTRACE_EVENT_SECCOMP stops (requires Linux >= 3.5).  Old Android
@@ -105,6 +97,9 @@ int launch_process(Tracee *tracee, char *const argv[])
 	 * translated until they are closed. */
 	if (tracee->verbose > 0)
 		list_open_fd(tracee);
+
+	/* The child installs the seccomp filter, see below.  */
+	remember_filtered_sysnums(tracee);
 
 	pid = fork();
 	switch(pid) {
@@ -513,6 +508,20 @@ int handle_tracee_event(Tracee *tracee, int tracee_status)
 		VERBOSE(tracee, (int) (tracee->vpid != 1),
 			"vpid %" PRIu64 ": terminated with signal %d",
 			tracee->vpid, WTERMSIG(tracee_status));
+
+		/* PRoot exits with the status of the last tracee that
+		 * exited, so the death of the program it was asked to
+		 * run -- the first tracee -- by a signal was left out:
+		 * PRoot exited with 0 after a crash, as Android's crash
+		 * handler runs in children that exit first, or with 255
+		 * when no tracee exited.  It is reported the way shells
+		 * do now, unless PRoot sent this signal itself, to every
+		 * tracee, when it received a fatal one.  The deaths of
+		 * the other tracees are left out still: "kill $!" of a
+		 * job doesn't make a shell script fail.  */
+		if (tracee->vpid == 1 && !were_all_tracees_killed())
+			last_exit_status = 128 + WTERMSIG(tracee_status);
+
 		terminate_tracee(tracee);
 	}
 	else if (WIFSTOPPED(tracee_status)) {
@@ -684,7 +693,7 @@ int handle_tracee_event(Tracee *tracee, int tracee_status)
 
 		case SIGTRAP | PTRACE_EVENT_SECCOMP2 << 8:
 		case SIGTRAP | PTRACE_EVENT_SECCOMP << 8: {
-			unsigned long flags = 0;
+			int flags;
 
 			signal = 0;
 
@@ -718,36 +727,22 @@ int handle_tracee_event(Tracee *tracee, int tracee_status)
 			if (tracee->seccomp != ENABLED)
 				break;
 
-			status = ptrace(PTRACE_GETEVENTMSG, tracee->pid, NULL, &flags);
+			/* The kernel reports the data the filter returned
+			 * for this syscall, ie. its flags, but PRoot knows
+			 * them already (see remember_filtered_sysnums()),
+			 * which spares a PTRACE_GETEVENTMSG request per stop:
+			 * the registers are needed anyway.  Moreover this
+			 * data isn't always PRoot's: some kernels (seen on
+			 * aarch64 4.14.357 builds) clear the message of the
+			 * last ptrace event on every ptrace request, and a
+			 * filter the tracee installed returns its own data
+			 * whenever it asks for SECCOMP_RET_TRACE too.  */
+			status = fetch_regs(tracee);
 			if (status < 0)
 				break;
+			tracee->regs_fetched_at_stop = true;
 
-			/* Some kernels (seen on aarch64 4.14.357 builds)
-			 * clear the message of the last ptrace event on
-			 * every ptrace request, so reading it always
-			 * yields 0 and the flags of the filter are lost.
-			 * PRoot knows them anyway: the filter was built
-			 * from its own lists.  Tell such kernels apart on
-			 * the first stop of a syscall listed with
-			 * FILTER_SYSEXIT; that very stop and all the later
-			 * ones then rely on the lists, which costs one more
-			 * ptrace request per stop on those kernels only.  */
-			if (eventmsg_state != EVENTMSG_RELIABLE && fetch_regs(tracee) >= 0) {
-				int expected = filtered_sysnum_flags(tracee, get_sysnum(tracee, CURRENT));
-
-				if (eventmsg_state == EVENTMSG_UNKNOWN && (expected & FILTER_SYSEXIT) != 0) {
-					if ((flags & FILTER_SYSEXIT) != 0)
-						eventmsg_state = EVENTMSG_RELIABLE;
-					else {
-						eventmsg_state = EVENTMSG_LOST;
-						VERBOSE(tracee, 1, "this kernel loses ptrace event messages "
-							"(PTRACE_GETEVENTMSG reads 0), working around it");
-					}
-				}
-
-				if (eventmsg_state != EVENTMSG_RELIABLE)
-					flags |= expected;
-			}
+			flags = filtered_sysnum_flags(get_sysnum(tracee, CURRENT));
 
 			/* Use the common ptrace flow when
 			 * sysexit has to be handled.  */
@@ -957,6 +952,7 @@ bool restart_tracee(Tracee *tracee, int signal)
 	tracee->last_restart_how = tracee->restart_how;
 	tracee->restart_how = 0;
 	tracee->running = true;
+	tracee->regs_fetched_at_stop = false;
 
 	return true;
 }

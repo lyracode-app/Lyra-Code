@@ -1,7 +1,7 @@
 # Bundled PRoot runtime
 
 Every APK contains ARM64 and x86_64 executable/loader pairs built locally from
-Soffd/proot main commit `851fc3c4cc81b9852467ba2890d0cf621033424a`.
+Soffd/proot main commit `c5350123d8646fbd844241e81e754ddd009789be`.
 The source retains `7266fb3` (link-directory pinning) and includes these previous five
 upstream commits, cherry-picked in order with their original IDs recorded:
 
@@ -44,9 +44,13 @@ bindings for private namespaces, and frees discarded bindings. The ordered
 commit list is in `proot_src/android/UPSTREAM_COMMITS.md`. The tracked source
 mirror reproduces both executable/loader pairs byte-for-byte.
 
+The November 30 update integrates 42 master commits through `c0b2d09`,
+including mount and chroot emulation, netlink sockets, hard-link handling
+and signal exit status.
+
 ## Binary provenance
 
-- Version: `5.1.107.100-lyra.7`
+- Version: `5.1.107.100-lyra.8`
 - NDK: `29.0.14206865`, Clang 21; CMake 3.22.1, Ninja
 - Targets: `aarch64-linux-android24`, `x86_64-linux-android24`
 - Static dependency: vendored talloc 2.5.0
@@ -96,7 +100,7 @@ Keep the corresponding source and build material available to binary recipients
 under the selected GPLv3 terms; talloc is LGPL-3.0-or-later.
 
 ## SHA-256
-- `arm64-v8a/libproot_exec.so`: `7ef9a2ea7130791f66f8e0d903fea69043a83175791269b8414130abf78725e7`
+- `arm64-v8a/libproot_exec.so`: `50f966627d5344d145fef4a378b028904ccf8690df61764f6904025384dfacb0`
 - `arm64-v8a/libproot_loader.so`: `825d0362db3319c2b3ed3b75fe300287c0f9eeb7f2427ceb05a4a004ad33ed12`
-- `x86_64/libproot_exec.so`: `97fcc734d0a882f7ee8b5ccba39d4cc977f41b8fc2d18ffaf483bb793b05ce9a`
+- `x86_64/libproot_exec.so`: `d9dd160062cc8b7c3d64dcfc5c9556e0677e69b2d4d420e522f36a77c0db56bb`
 - `x86_64/libproot_loader.so`: `61b2dd1a858caddbab4647c519cfe0c23bbd2d47981358b9cc6ae818e79e6869`

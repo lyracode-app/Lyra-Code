@@ -20,6 +20,7 @@
  * 02110-1301 USA.
  */
 
+#include <stdio.h>    /* rename(2), */
 #include <sys/stat.h> /* lstat(2), */
 #include <unistd.h>   /* getcwd(2), lstat(2), */
 #include <string.h>   /* string(3),  */
@@ -33,6 +34,7 @@
 #include "path/binding.h"
 #include "path/path.h"
 #include "path/canon.h"
+#include "path/temp.h"
 #include "cli/note.h"
 
 #include "compat.h"
@@ -441,12 +443,76 @@ static void insort_binding(const Tracee *tracee, Side side, Binding *binding)
 }
 
 /**
+ * The directory standing for a tmpfs the guest mounted (see
+ * insort_tmpfs_binding()), or the file standing for one the guest
+ * removed while bindings lead to it (see keep_bound_file()).
+ */
+typedef struct tmpfs {
+	const char *path;
+	size_t length;
+	LIST_ENTRY(tmpfs) link;
+} Tmpfs;
+
+/* The tmpfs in use, whichever their tracees and name-spaces.  */
+static LIST_HEAD(tmpfs_list, tmpfs) tmpfs_list;
+
+/**
+ * Forget @tmpfs.  Its directory is removed right after, as its path
+ * is freed (see create_temp_directory()).
+ *
+ * Note: this is a talloc destructor.
+ */
+static int forget_tmpfs(Tmpfs *tmpfs)
+{
+	LIST_REMOVE(tmpfs, link);
+	return 0;
+}
+
+/**
+ * Return the tmpfs the host path @path (of @length characters) lies
+ * in, or NULL if there's none.
+ */
+static Tmpfs *get_tmpfs(const char *path, size_t length)
+{
+	Tmpfs *tmpfs;
+
+	LIST_FOREACH(tmpfs, &tmpfs_list, link) {
+		Comparison comparison;
+
+		comparison = compare_paths2(tmpfs->path, tmpfs->length, path, length);
+		if (comparison == PATHS_ARE_EQUAL || comparison == PATH1_IS_PREFIX)
+			return tmpfs;
+	}
+
+	return NULL;
+}
+
+/**
+ * Make @binding hold the tmpfs its host path lies in, if any.  A tmpfs
+ * belongs to one of the bindings that hold it: when this one is freed,
+ * Talloc hands the tmpfs over to another one, and it frees the tmpfs
+ * along with the last one, once no binding leads to its directory.
+ */
+static void hold_tmpfs(Binding *binding)
+{
+	Tmpfs *tmpfs;
+
+	tmpfs = get_tmpfs(binding->host.path, binding->host.length);
+	if (tmpfs != NULL)
+		(void) talloc_reference(binding, tmpfs);
+}
+
+/**
  * c.f. function above.
  */
 static void insort_binding2(const Tracee *tracee, Binding *binding)
 {
 	binding->need_substitution =
 		compare_paths(binding->host.path, binding->guest.path) != PATHS_ARE_EQUAL;
+
+	/* Before the binding this one replaces, if any, is freed: this
+	 * latter may be the last holder of the same tmpfs.  */
+	hold_tmpfs(binding);
 
 	insort_binding(tracee, GUEST, binding);
 	insort_binding(tracee, HOST, binding);
@@ -477,6 +543,240 @@ Binding *insort_binding3(const Tracee *tracee, const TALLOC_CTX *context,
 	insort_binding2(tracee, binding);
 
 	return binding;
+}
+
+/**
+ * Same as insort_binding3(), but the new binding goes into the "host"
+ * list only: the guest can't reach @host_path through @guest_path, yet
+ * a host path there is detranslated with it.  It stands for a mount
+ * another one is stacked over, as the previous root after
+ * pivot_root(".", ".") (see emulate_pivot_root()): the descriptors
+ * that refer to it are still valid, and the kernel tells their paths
+ * from the mount point.  As other bindings, it holds the tmpfs its
+ * host path lies in, if any.
+ */
+Binding *insort_host_only_binding(const Tracee *tracee, const TALLOC_CTX *context,
+				  const char *host_path, const char *guest_path)
+{
+	Binding *binding;
+
+	binding = talloc_zero(context, Binding);
+	if (binding == NULL)
+		return NULL;
+
+	strcpy(binding->host.path, host_path);
+	strcpy(binding->guest.path, guest_path);
+
+	binding->host.length = strlen(binding->host.path);
+	binding->guest.length = strlen(binding->guest.path);
+
+	binding->need_substitution =
+		compare_paths(binding->host.path, binding->guest.path) != PATHS_ARE_EQUAL;
+
+	hold_tmpfs(binding);
+	insort_binding(tracee, HOST, binding);
+
+	return binding;
+}
+
+/**
+ * Free the bindings of @tracee that are in the "host" list only (see
+ * insort_host_only_binding()).
+ */
+void free_host_only_bindings(const Tracee *tracee)
+{
+	Binding *binding;
+	Binding *next;
+
+	for (binding = CIRCLEQ_FIRST(HEAD(tracee, HOST));
+	     binding != (void *) HEAD(tracee, HOST);
+	     binding = next) {
+		next = NEXT(binding, HOST);
+		if (!IS_LINKED(binding, link.guest))
+			free_binding(tracee, binding);
+	}
+}
+
+/**
+ * Create and insert a new binding from a new empty directory to
+ * @guest_path, as the guest mounted a tmpfs there.  The directory is
+ * removed once no binding to a path in it remains (see hold_tmpfs()),
+ * as when the guest unmounts it, rather than with the file-system
+ * name-space it was mounted in: such bindings may outlive this latter,
+ * in other mount name-spaces or once the tracee entered the tmpfs with
+ * pivot_root(2) or chroot(2).  The Talloc parent of this new binding
+ * is @context.  This function returns NULL if an error occurred,
+ * otherwise a pointer to the newly created binding.
+ */
+Binding *insort_tmpfs_binding(const Tracee *tracee, const TALLOC_CTX *context,
+			      const char guest_path[PATH_MAX])
+{
+	Binding *binding;
+	Tmpfs *tmpfs;
+
+	tmpfs = talloc_zero(tracee->ctx, Tmpfs);
+	if (tmpfs == NULL)
+		return NULL;
+
+	tmpfs->path = create_temp_directory(tmpfs, "proot-tmpfs-");
+	if (tmpfs->path == NULL || strlen(tmpfs->path) >= PATH_MAX) {
+		talloc_free(tmpfs);
+		return NULL;
+	}
+	tmpfs->length = strlen(tmpfs->path);
+
+	LIST_INSERT_HEAD(&tmpfs_list, tmpfs, link);
+	talloc_set_destructor(tmpfs, forget_tmpfs);
+
+	binding = insort_binding3(tracee, context, tmpfs->path, guest_path);
+
+	/* The new binding holds the tmpfs, so it owns it from now on;
+	 * otherwise the tmpfs is freed.  */
+	(void) talloc_unlink(tracee->ctx, tmpfs);
+
+	return binding;
+}
+
+/**
+ * Tell whether a binding of @tracee leads to the host path @path (of
+ * @length characters) exactly, and through the guest path
+ * @guest_path, unless this latter is NULL.
+ */
+static bool is_bound(const Tracee *tracee, const char *path, size_t length,
+		     const char *guest_path)
+{
+	const Binding *binding;
+
+	if (tracee->fs == NULL || tracee->fs->bindings.host == NULL)
+		return false;
+
+	CIRCLEQ_FOREACH_(tracee, binding, HOST) {
+		if (   binding->host.length == length
+		    && strcmp(binding->host.path, path) == 0
+		    && (   guest_path == NULL
+			|| compare_paths(binding->guest.path, guest_path) == PATHS_ARE_EQUAL))
+			return true;
+	}
+
+	return false;
+}
+
+/**
+ * Make the bindings of @tracee to the host path @path (of @length
+ * characters) lead to the file @kept, where it was moved.
+ */
+static void move_bindings(const Tracee *tracee, const char *path, size_t length,
+			  const Tmpfs *kept)
+{
+	Binding *binding;
+	Binding *next;
+	Tmpfs *tmpfs;
+	void *anchor;
+
+	if (tracee->fs == NULL || tracee->fs->bindings.host == NULL)
+		return;
+
+	for (binding = CIRCLEQ_FIRST(HEAD(tracee, HOST));
+	     binding != (void *) HEAD(tracee, HOST);
+	     binding = next) {
+		next = NEXT(binding, HOST);
+
+		if (   binding->host.length != length
+		    || strcmp(binding->host.path, path) != 0)
+			continue;
+
+		/* Keep it allocated while it's out of the "host" list,
+		 * this latter may own it.  */
+		anchor = talloc_new(NULL);
+		if (anchor == NULL || hold_binding(anchor, binding) < 0) {
+			talloc_free(anchor);
+			continue;
+		}
+
+		CIRCLEQ_REMOVE_(tracee, binding, host);
+
+		tmpfs = get_tmpfs(binding->host.path, binding->host.length);
+
+		strcpy(binding->host.path, kept->path);
+		binding->host.length = kept->length;
+		binding->need_substitution =
+			compare_paths(binding->host.path, binding->guest.path) != PATHS_ARE_EQUAL;
+
+		/* It holds the file now, no more the tmpfs the file was
+		 * in, if any (see hold_tmpfs()).  */
+		hold_tmpfs(binding);
+		if (tmpfs != NULL)
+			(void) talloc_unlink(binding, tmpfs);
+
+		insort_binding(tracee, HOST, binding);
+
+		release_binding(anchor, binding);
+		talloc_free(anchor);
+	}
+}
+
+/**
+ * Keep the file @host_path for the bindings to it, in every name-space,
+ * as the guest removes it through @guest_path: a mount holds the file
+ * it was made from, whereas a binding is only a path to it.  The file
+ * is moved to a temporary one, which the bindings lead to from now on,
+ * and which is removed once none does anymore, as a tmpfs (see
+ * hold_tmpfs()).  For instance, bubblewrap removes the source of the
+ * mounts it makes for --bind-data and --ro-bind-data right after.
+ *
+ * Nothing changes when no binding leads to @host_path, when it's a
+ * directory, when the guest removes it through one of its own
+ * bindings, that is, a mount point the kernel wouldn't remove, or when
+ * the file can't be moved: the guest removes it then.  This function
+ * returns 1 if the file was moved, otherwise 0.
+ */
+int keep_bound_file(Tracee *tracee, const char *host_path, const char *guest_path)
+{
+	size_t length = strlen(host_path);
+	struct stat statl;
+	Tracee *iterator;
+	Tmpfs *kept;
+
+	for (iterator = get_first_tracee(); iterator != NULL; iterator = LIST_NEXT(iterator, link)) {
+		if (is_bound(iterator, host_path, length, NULL))
+			break;
+	}
+
+	if (   iterator == NULL
+	    || is_bound(tracee, host_path, length, guest_path)
+	    || lstat(host_path, &statl) < 0
+	    || S_ISDIR(statl.st_mode))
+		return 0;
+
+	kept = talloc_zero(tracee->ctx, Tmpfs);
+	if (kept == NULL)
+		return 0;
+
+	kept->path = create_temp_file(kept, "proot-unlinked");
+	if (kept->path == NULL || strlen(kept->path) >= PATH_MAX) {
+		talloc_free(kept);
+		return 0;
+	}
+	kept->length = strlen(kept->path);
+
+	/* It replaces the empty temporary file.  */
+	if (rename(host_path, kept->path) < 0) {
+		VERBOSE(tracee, 1, "can't keep '%s' for its bindings: %s",
+			host_path, strerror(errno));
+		talloc_free(kept);
+		return 0;
+	}
+
+	LIST_INSERT_HEAD(&tmpfs_list, kept, link);
+	talloc_set_destructor(kept, forget_tmpfs);
+
+	for (iterator = get_first_tracee(); iterator != NULL; iterator = LIST_NEXT(iterator, link))
+		move_bindings(iterator, host_path, length, kept);
+
+	/* The bindings hold the file, so they own it from now on.  */
+	(void) talloc_unlink(tracee->ctx, kept);
+
+	return 1;
 }
 
 /**
@@ -911,8 +1211,17 @@ int copy_bindings(Tracee *tracee, const FileSystemNameSpace *from)
 	for (binding = CIRCLEQ_FIRST(host);
 	     binding != (void *) host;
 	     binding = CIRCLEQ_NEXT(binding, link.host)) {
-		if (insort_binding3(tracee, fs->bindings.guest, binding->host.path,
-				    binding->guest.path) == NULL)
+		Binding *copy;
+
+		/* The copy of a binding in the "host" list only stays
+		 * there only (see insort_host_only_binding()).  */
+		if (IS_LINKED(binding, link.guest))
+			copy = insort_binding3(tracee, fs->bindings.guest, binding->host.path,
+					       binding->guest.path);
+		else
+			copy = insort_host_only_binding(tracee, fs->bindings.guest,
+							binding->host.path, binding->guest.path);
+		if (copy == NULL)
 			goto error;
 	}
 

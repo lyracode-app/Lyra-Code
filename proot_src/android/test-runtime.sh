@@ -31,11 +31,12 @@ for MODE in seccomp no-seccomp; do
         'exec 9< "$1"; /system/bin/readlink "/proc/$$/fd/9"' sh "$CASE/lib/link")
     test "$FD_PATH" = "$CASE/lib/link"
     # Upstream guest chroot, private mount namespace and binding lifetime checks.
-    for HELPER in test-4c9e2b17 test-7e1d4c2a test-6b2f0d58; do
+    for HELPER in test-4c9e2b17 test-7e1d4c2a test-6b2f0d58 test-423b0f9d test-83a7de63; do
         set -- -b /proc
-        if [ "$HELPER" = test-4c9e2b17 ]; then set -- -0 "$@"; fi
+        set -- "$@" "$BASE/$HELPER"
+        if [ "$HELPER" = test-4c9e2b17 ]; then set -- -0 "$@" -0; fi
         STATUS=0
-        TMPDIR="$CASE" "$P" "$@" "$BASE/$HELPER" || STATUS=$?
+        TMPDIR="$CASE" "$P" "$@" || STATUS=$?
         if [ "$STATUS" = 125 ]; then
             echo "$MODE: SKIP $HELPER (host policy)"
         else
@@ -194,12 +195,20 @@ for MODE in seccomp no-seccomp; do
     test "$(stat -c %a "$ROOT/work/statx-target")" = 440
 
     # Socket aliases must be removed when the PRoot session exits.
-    mkdir "$CASE/socket-tmp" "$CASE/socket-guest"
+    # Force the fallback binding by leaving insufficient sun_path space for
+    # a directory alias. Otherwise the socket persists at its guest name.
+    SOCKET_TMP="$CASE/$(printf "%0$((82 - ${#CASE}))d" 0)"
+    mkdir "$SOCKET_TMP" "$CASE/socket-guest"
     LONG=$(printf '%090d' 0)
     for SESSION in 1 2; do
-        PROOT_TMP_DIR="$CASE/socket-tmp" "$P" -r "$ROOT" -b /system -b /apex -b /proc -b /dev -b "$CASE/socket-guest:/tmp" -w /work /bin/unix_socket "/tmp/$LONG"
+        PROOT_TMP_DIR="$SOCKET_TMP" "$P" -r "$ROOT" -b /system -b /apex -b /proc -b /dev -b "$CASE/socket-guest:/tmp" -w /work /bin/unix_socket "/tmp/$LONG"
     done
-    test -z "$(ls -A "$CASE/socket-tmp")"
+    test -z "$(ls -A "$SOCKET_TMP")"
+    test -z "$(ls -A "$CASE/socket-guest")"
+
+    STATUS=0
+    guest /system/bin/sh -c 'kill -TERM $$' || STATUS=$?
+    test "$STATUS" = 143
 
     # Failed startup must leave the contents of a bound directory intact.
     mkdir -p "$CASE/startup-bound/sub" "$CASE/startup-tmp/guest"

@@ -21,6 +21,7 @@
 #include "tracee/statx.h"
 #include "syscall/syscall.h"
 #include "syscall/sysnum.h"
+#include "syscall/chain.h"
 #include "path/path.h"
 #include "path/f2fs-bug.h"
 #include "arch.h"
@@ -351,6 +352,12 @@ static bool is_open_syscall(Sysnum sysnum)
  * intermediate and <count> is written with 4 digits at least -- 5 from
  * 10000 links on -- and 9 at most, so it fits an int.  This function
  * returns -1 if @host_path is not named that way.
+ *
+ * The count is padded to 4 digits, never more, so a longer one doesn't
+ * start with 0: that is the intermediate of a file named like a final
+ * one -- that the tracee copied, typically.  The intermediate of
+ * ".l2s.a0001.0003" is ".l2s..l2s.a0001.00030001", which was taken for
+ * a file with 30001 links.
  */
 static int get_link_count(const char *host_path)
 {
@@ -381,7 +388,7 @@ static int get_link_count(const char *host_path)
 	}
 
 	length = strlen(dot + 1);
-	if (length < 4 || length > 9)
+	if (length < 4 || length > 9 || (length > 4 && dot[1] == '0'))
 		return -1;
 
 	count = 0;
@@ -425,6 +432,340 @@ static int name_link_count(const char final[PATH_MAX], int link_count, char new_
 }
 
 /**
+ * Rename the final file @final to @new_final, its name for another link
+ * count, c.f. name_link_count().  rename(2) replaces whatever is in the
+ * way: what's left of a broken chain -- a new one only checks the name
+ * it gets for 2 links -- or a file the tracee named like that, which
+ * was lost.  This function returns -EEXIST if there's one, -errno if
+ * another error occured, otherwise 0.
+ */
+static int rename_final(const char final[PATH_MAX], const char new_final[PATH_MAX])
+{
+	struct stat statl;
+
+	if (l2s_lstat(new_final, &statl) == 0)
+		return -EEXIST;
+	if (errno != ENOENT)
+		return errno > 0 ? -errno : -EEXIST;
+
+	if (l2s_rename(final, new_final) < 0)
+		return -errno;
+
+	return 0;
+}
+
+/**
+ * Tell whether @link -- a host path -- is the intermediate that points
+ * to @final, a file this extension has moved into the l2s directory,
+ * that is, whether they are named "<PREFIX><name><NNNN>" and
+ * "<PREFIX><name><NNNN>.<count>" -- c.f. get_link_count().
+ */
+static bool is_intermediate_of(const char *link, const char *final)
+{
+	const char *link_name;
+	const char *final_name;
+	size_t length;
+
+	link_name = strrchr(link, '/');
+	final_name = strrchr(final, '/');
+	if (link_name == NULL || final_name == NULL)
+		return false;
+	link_name++;
+	final_name++;
+
+	length = strlen(link_name);
+	return (strncmp(link_name, PREFIX, strlen(PREFIX)) == 0
+		&& strncmp(final_name, link_name, length) == 0
+		&& final_name[length] == '.'
+		&& is_l2s_file(final));
+}
+
+/**
+ * Tell whether the host paths @path1 and @path2 spell the same
+ * directory, c.f. in_same_directory().
+ */
+static bool have_same_directory_name(const char *path1, const char *path2)
+{
+	const char *slash1 = strrchr(path1, '/');
+	const char *slash2 = strrchr(path2, '/');
+
+	return (slash1 != NULL && slash2 != NULL
+		&& slash1 - path1 == slash2 - path2
+		&& strncmp(path1, path2, slash1 - path1) == 0);
+}
+
+/**
+ * Tell whether the host path @path names one of the final files the
+ * intermediate @intermediate may point to, c.f. get_link_count().
+ */
+static bool is_final_name_of(const char *path, const char *intermediate)
+{
+	size_t length = strlen(intermediate);
+
+	return (strncmp(path, intermediate, length) == 0
+		&& path[length] == '.'
+		&& get_link_count(path) >= 0);
+}
+
+/**
+ * Replace the symbolic link @path -- a host path -- with one that points
+ * to @target, all at once.  This function returns -errno if an error
+ * occured, otherwise 0.
+ */
+static int replace_symlink(const char path[PATH_MAX], const char target[PATH_MAX])
+{
+	char temporary[PATH_MAX];
+	const char *slash;
+	int status;
+	int i;
+
+	slash = strrchr(path, '/');
+	if (slash == NULL)
+		return -EINVAL;
+
+	for (i = 0; ; i++) {
+		if (i >= 100)
+			return -EEXIST;
+
+		status = snprintf(temporary, PATH_MAX, "%.*s/%srepair.%d.%d",
+				(int) (slash - path), path, PREFIX, (int) getpid(), i);
+		if (status < 0 || status >= PATH_MAX)
+			return -ENAMETOOLONG;
+
+		if (l2s_symlink(target, temporary) == 0)
+			break;
+		if (errno != EEXIST)
+			return -errno;
+	}
+
+	if (l2s_rename(temporary, path) < 0) {
+		status = -errno;
+		(void) l2s_unlink(temporary);
+		return status;
+	}
+
+	return 0;
+}
+
+/**
+ * The intermediates that were looked for in vain, c.f.
+ * find_moved_intermediate(): the faked hard links that point to them
+ * are dangling for good -- their chain was removed along with the
+ * directory of the first name of their file, typically -- and they
+ * would be looked for again at each use of these links.  An entry is
+ * replaced by the next one that hashes the same.
+ */
+#define LOST_INTERMEDIATES_SIZE 256
+
+static char *lost_intermediates[LOST_INTERMEDIATES_SIZE];
+
+static size_t hash_lost_intermediate(const char *intermediate)
+{
+	size_t hash = 5381;
+
+	while (*intermediate != '\0')
+		hash = hash * 33 + (unsigned char) *intermediate++;
+
+	return hash % LOST_INTERMEDIATES_SIZE;
+}
+
+static bool is_lost_intermediate(const char *intermediate)
+{
+	const char *entry = lost_intermediates[hash_lost_intermediate(intermediate)];
+
+	return entry != NULL && strcmp(entry, intermediate) == 0;
+}
+
+static void remember_lost_intermediate(const char *intermediate)
+{
+	size_t index = hash_lost_intermediate(intermediate);
+	char *copy;
+
+	copy = strdup(intermediate);
+	if (copy == NULL)
+		return;
+
+	free(lost_intermediates[index]);
+	lost_intermediates[index] = copy;
+}
+
+/**
+ * Copy in @moved the host path of the final file the intermediate
+ * @intermediate pointed to at @final, a path that is gone, once their
+ * directory was renamed: they are always next to each other.  This
+ * function returns false if it isn't there.
+ */
+static bool find_moved_final(const char intermediate[PATH_MAX], const char final[PATH_MAX],
+			char moved[PATH_MAX])
+{
+	const char *final_name;
+	const char *slash;
+	struct stat statl;
+	int status;
+
+	slash = strrchr(intermediate, '/');
+	final_name = strrchr(final, '/');
+	if (slash == NULL || final_name == NULL)
+		return false;
+
+	status = snprintf(moved, PATH_MAX, "%.*s%s", (int) (slash - intermediate), intermediate, final_name);
+	if (status < 0 || status >= PATH_MAX)
+		return false;
+
+	return l2s_lstat(moved, &statl) == 0 && !S_ISLNK(statl.st_mode);
+}
+
+/**
+ * Copy in @moved the host path of the intermediate the faked hard link
+ * @link pointed to at @intermediate, a path that is gone, once a
+ * directory was renamed.  This directory is the topmost one of
+ * @intermediate that is gone, and @link was moved along with it when its
+ * new name is @link's own directory or one of its ancestors: the
+ * intermediate lies below it, as it did below the former name.  An
+ * intermediate found there must point to the final file of the one that
+ * was at @intermediate, at its former path or at its new one.  This
+ * function returns false if there's none.
+ */
+static bool find_moved_intermediate(const char link[PATH_MAX], const char intermediate[PATH_MAX],
+				char moved[PATH_MAX])
+{
+	char directory[PATH_MAX];
+	char content[PATH_MAX];
+	struct stat statl;
+	const char *below;
+	char *slash;
+	size_t depth;
+	int status;
+
+	/* @below: what lies below the deepest directory of
+	 * @intermediate that is left.  */
+	strcpy(directory, intermediate);
+	slash = strrchr(directory, '/');
+	for (depth = 0; ; depth++) {
+		if (slash == NULL || depth >= 16)
+			return false;
+
+		if (slash == directory) {
+			below = intermediate + 1;
+			break;
+		}
+
+		*slash = '\0';
+		if (lstat(directory, &statl) == 0) {
+			below = intermediate + strlen(directory) + 1;
+			break;
+		}
+		if (errno != ENOENT && errno != ENOTDIR)
+			return false;
+
+		slash = strrchr(directory, '/');
+	}
+
+	/* The first component is the former name of the directory that
+	 * was renamed, unless the intermediate itself is all that's
+	 * gone.  */
+	slash = strchr(below, '/');
+	if (slash != NULL)
+		below = slash + 1;
+
+	strcpy(directory, link);
+	slash = strrchr(directory, '/');
+	for (depth = 0; slash != NULL && depth < 16; depth++) {
+		*slash = '\0';
+
+		status = snprintf(moved, PATH_MAX, "%s/%s", directory, below);
+		if (status < 0 || status >= PATH_MAX)
+			return false;
+
+		if (   strcmp(moved, intermediate) != 0
+		    && l2s_lstat(moved, &statl) == 0
+		    && S_ISLNK(statl.st_mode)
+		    && my_readlink(moved, content) == 0
+		    && (is_final_name_of(content, intermediate) || is_final_name_of(content, moved)))
+			return true;
+
+		if (directory[0] == '\0')
+			break;
+		slash = strrchr(directory, '/');
+	}
+
+	return false;
+}
+
+/**
+ * Point the faked hard link -- or the intermediate -- @path, a host
+ * path, to where what it points to is now, if a directory was renamed
+ * since, c.f. find_moved_intermediate() and find_moved_final(), and copy
+ * this new path in @target, its current content.  They record absolute
+ * host paths, so "mv dir newdir" left every faked hard link in it
+ * dangling, unless PROOT_L2S_DIR was set: the data was out of reach,
+ * and its chain was taken for a broken one.  The new path is used even
+ * when @path can't be updated, a directory that isn't writable
+ * typically.  The faked hard links that were not moved along with their
+ * chain are left dangling.
+ */
+static void repair_chain_link(const char path[PATH_MAX], char target[PATH_MAX])
+{
+	char moved[PATH_MAX];
+	const char *name;
+	struct stat statl;
+
+	name = strrchr(target, '/');
+	if (name == NULL || strncmp(name + 1, PREFIX, strlen(PREFIX)) != 0)
+		return;
+
+	/* Nothing to check for the usual chains -- next to the link,
+	 * and the intermediate next to its final file -- nor for the
+	 * ones in the l2s directory.  */
+	if (have_same_directory_name(path, target))
+		return;
+
+	if (   get_l2s_directory()
+	    && strncmp(target, l2s_directory, l2s_directory_length) == 0
+	    && target[l2s_directory_length] == '/')
+		return;
+
+	if (l2s_lstat(target, &statl) == 0 || (errno != ENOENT && errno != ENOTDIR))
+		return;
+
+	if (is_intermediate_of(path, target)) {
+		if (!find_moved_final(path, target, moved))
+			return;
+	}
+	else {
+		if (is_lost_intermediate(target))
+			return;
+
+		if (!find_moved_intermediate(path, target, moved)) {
+			remember_lost_intermediate(target);
+			return;
+		}
+	}
+
+	(void) replace_symlink(path, moved);
+	strcpy(target, moved);
+}
+
+/**
+ * Copy the content of the symbolic link @path -- a faked hard link or
+ * an intermediate, a host path -- in @target, as my_readlink() does,
+ * once it is repaired if needed, c.f. repair_chain_link().  This
+ * function returns -errno if an error occured, otherwise 0.
+ */
+static int read_chain_link(const char path[PATH_MAX], char target[PATH_MAX])
+{
+	int status;
+
+	status = my_readlink(path, target);
+	if (status < 0)
+		return status;
+
+	repair_chain_link(path, target);
+
+	return 0;
+}
+
+/**
  * Copy in @intermediate the path of the intermediate the faked hard
  * link @link -- a host path -- points to.  This function returns
  * -errno if @link is not a faked hard link, otherwise 0.
@@ -434,7 +775,7 @@ static int read_faked_hard_link(const char link[PATH_MAX], char intermediate[PAT
 	const char *name;
 	int status;
 
-	status = my_readlink(link, intermediate);
+	status = read_chain_link(link, intermediate);
 	if (status < 0)
 		return status;
 
@@ -451,8 +792,15 @@ static int read_faked_hard_link(const char link[PATH_MAX], char intermediate[PAT
 
 /**
  * Copy in @final the path of the file the faked hard link @link -- a
- * host path -- refers to.  This function returns -errno if @link is
- * not a faked hard link or if it is a broken one, otherwise 0.
+ * host path -- refers to.  An intermediate is resolved the same way:
+ * it is left out of the listings of its directory, c.f.
+ * handle_getdents_exit(), so the tracee reaches one only by its name --
+ * one an archive made by an older PRoot recorded, for instance -- and
+ * it is one more name of that file then, as it is to the stat(2)
+ * family, c.f. handle_sysexit_end().  As the symbolic link it is,
+ * tar(1) failed to open(2) it with O_NOFOLLOW.  This function returns
+ * -errno if @link is neither a faked hard link nor an intermediate, or
+ * if it is a broken one, otherwise 0.
  */
 static int resolve_faked_hard_link(const char link[PATH_MAX], char final[PATH_MAX])
 {
@@ -463,7 +811,12 @@ static int resolve_faked_hard_link(const char link[PATH_MAX], char final[PATH_MA
 	if (status < 0)
 		return status;
 
-	return my_readlink(intermediate, final);
+	status = read_chain_link(intermediate, final);
+	if (status != -EINVAL || !is_intermediate_of(link, intermediate))
+		return status;
+
+	strcpy(final, intermediate);
+	return 0;
 }
 
 /**
@@ -476,7 +829,7 @@ static int read_intermediate(const char intermediate[PATH_MAX], char final[PATH_
 {
 	int status;
 
-	status = my_readlink(intermediate, final);
+	status = read_chain_link(intermediate, final);
 	if (status < 0)
 		return status;
 
@@ -486,6 +839,161 @@ static int read_intermediate(const char intermediate[PATH_MAX], char final[PATH_
 		return -ENOENT;
 
 	return 0;
+}
+
+/**
+ * Tell whether the host paths @path1 and @path2 lie in the same
+ * directory.  They are compared as strings first; a directory can be
+ * spelled in more than one way though -- the new name given to link(2)
+ * can keep a "." component, for instance -- hence the identity of both
+ * directories when the strings differ.
+ */
+static bool in_same_directory(const char *path1, const char *path2)
+{
+	char directory1[PATH_MAX];
+	char directory2[PATH_MAX];
+	struct stat stat1;
+	struct stat stat2;
+	const char *slash1;
+	const char *slash2;
+	size_t length1;
+	size_t length2;
+
+	slash1 = strrchr(path1, '/');
+	slash2 = strrchr(path2, '/');
+	if (slash1 == NULL || slash2 == NULL)
+		return false;
+
+	length1 = slash1 - path1;
+	length2 = slash2 - path2;
+	if (length1 == length2 && strncmp(path1, path2, length1) == 0)
+		return true;
+
+	/* The directory of "/name" is "/".  */
+	length1 = (length1 == 0 ? 1 : length1);
+	length2 = (length2 == 0 ? 1 : length2);
+
+	memcpy(directory1, path1, length1);
+	directory1[length1] = '\0';
+	memcpy(directory2, path2, length2);
+	directory2[length2] = '\0';
+
+	if (stat(directory1, &stat1) < 0 || stat(directory2, &stat2) < 0)
+		return false;
+
+	return stat1.st_dev == stat2.st_dev && stat1.st_ino == stat2.st_ino;
+}
+
+/**
+ * Tell whether the host paths @path1 and @path2 name the same entry of
+ * the same directory, however they spell it, c.f. in_same_directory().
+ */
+static bool is_same_entry(const char *path1, const char *path2)
+{
+	const char *name1;
+	const char *name2;
+
+	if (strcmp(path1, path2) == 0)
+		return true;
+
+	name1 = strrchr(path1, '/');
+	name2 = strrchr(path2, '/');
+
+	return (name1 != NULL && name2 != NULL
+		&& strcmp(name1, name2) == 0
+		&& in_same_directory(path1, path2));
+}
+
+/**
+ * Tell whether @path -- a host path -- is the final file of a chain this
+ * extension made, that is, whether the intermediate its name starts
+ * with points to it, c.f. is_internal_file().
+ */
+static bool is_final_file(const char path[PATH_MAX])
+{
+	char intermediate[PATH_MAX];
+	char target[PATH_MAX];
+	size_t length;
+
+	if (!is_l2s_file(path))
+		return false;
+
+	length = strrchr(path, '.') - path;
+	memcpy(intermediate, path, length);
+	intermediate[length] = '\0';
+
+	if (read_chain_link(intermediate, target) < 0)
+		return false;
+
+	return is_same_entry(target, path);
+}
+
+/**
+ * Tell whether @path -- a host path, @type being its d_type or
+ * DT_UNKNOWN -- is the intermediate or the final file of a chain this
+ * extension made, that is, no name of any file to the tracee.  These
+ * are left out of the listings of their directory, c.f.
+ * handle_getdents_exit().  Each half of a chain has to point to the
+ * other, next to it: otherwise the chain is broken -- its other half
+ * was removed, or the directory was renamed since the intermediate
+ * recorded its path -- and what's left of it is shown to the tracee,
+ * that has no other way to remove it.
+ */
+static bool is_internal_file(const char path[PATH_MAX], unsigned char type)
+{
+	char target[PATH_MAX];
+	const char *name;
+	struct stat statl;
+
+	name = strrchr(path, '/');
+	if (name == NULL || strncmp(name + 1, PREFIX, strlen(PREFIX)) != 0)
+		return false;
+
+	if (type == DT_UNKNOWN) {
+		if (l2s_lstat(path, &statl) < 0)
+			return false;
+		type = IFTODT(statl.st_mode);
+	}
+
+	if (type != DT_LNK)
+		return is_final_file(path);
+
+	/* An intermediate points to its own name followed by the link
+	 * count of its file.  */
+	if (   read_chain_link(path, target) < 0
+	    || !is_intermediate_of(path, target)
+	    || !in_same_directory(path, target))
+		return false;
+
+	return l2s_lstat(target, &statl) == 0 && !S_ISLNK(statl.st_mode);
+}
+
+/**
+ * Tell whether the host path @link is named like the intermediate
+ * @intermediate or one of the final files it may point to, next to it,
+ * c.f. get_link_count(), that is, whether it is a name this extension
+ * needs for the chain of @intermediate.
+ */
+static bool is_name_of_chain(const char link[PATH_MAX], const char intermediate[PATH_MAX])
+{
+	const char *intermediate_name;
+	const char *link_name;
+	size_t length;
+
+	/* Note: both names keep their slash.  */
+	link_name = strrchr(link, '/');
+	intermediate_name = strrchr(intermediate, '/');
+	if (link_name == NULL || intermediate_name == NULL)
+		return false;
+
+	length = strlen(intermediate_name);
+	if (strncmp(link_name, intermediate_name, length) != 0)
+		return false;
+
+	if (link_name[length] != '\0' && (link_name[length] != '.' || get_link_count(link) < 0))
+		return false;
+
+	return in_same_directory(link, intermediate);
 }
 
 /**
@@ -777,6 +1285,7 @@ static int link_symbolic_link(Tracee *tracee, const char target[PATH_MAX], Reg l
 static int move_and_symlink_path(Tracee *tracee, Reg sysarg, Reg link_target_sysarg)
 {
 	char original[PATH_MAX];
+	char link[PATH_MAX];
 	char intermediate[PATH_MAX];
 	char new_intermediate[PATH_MAX];
 	char final[PATH_MAX];
@@ -796,6 +1305,11 @@ static int move_and_symlink_path(Tracee *tracee, Reg sysarg, Reg link_target_sys
 	if (size >= PATH_MAX)
 		return -ENAMETOOLONG;
 
+	/* Note: this path was already canonicalized.  */
+	status = read_path(tracee, link, peek_reg(tracee, CURRENT, link_target_sysarg));
+	if (status < 0)
+		return status;
+
 	/* Sanity check: directories can't be linked.  */
 	status = lstat(original, &statl);
 	if (status < 0)
@@ -806,7 +1320,7 @@ static int move_and_symlink_path(Tracee *tracee, Reg sysarg, Reg link_target_sys
 	/* Check if it is a symbolic link.  */
 	if (S_ISLNK(statl.st_mode)) {
 		/* get name */
-		size = my_readlink(original, intermediate);
+		size = read_chain_link(original, intermediate);
 		if (size < 0)
 			return size;
 
@@ -816,8 +1330,14 @@ static int move_and_symlink_path(Tracee *tracee, Reg sysarg, Reg link_target_sys
 		else
 			name++;
 
-		if (strncmp(name, PREFIX, strlen(PREFIX)) == 0)
+		if (strncmp(name, PREFIX, strlen(PREFIX)) == 0) {
 			first_link = 0;
+
+			/* An intermediate named directly is one more name
+			 * of its file, c.f. resolve_faked_hard_link().  */
+			if (is_intermediate_of(original, intermediate))
+				strcpy(intermediate, original);
+		}
 		else {
 			/* An ordinary symbolic link used to be moved as a
 			 * file, under the name its content spells, followed
@@ -876,6 +1396,22 @@ static int move_and_symlink_path(Tracee *tracee, Reg sysarg, Reg link_target_sys
 		strcat(intermediate, name);
 	}
 
+	/* The names of the chain of this file are reserved for it: when
+	 * the tracee asks for one -- it copies a tree that contained such
+	 * files, typically, as they were listed until they were left out
+	 * of directory listings -- it already stands for this very file.
+	 * Making it a name of its own collided with the chain: link(2)
+	 * failed with EEXIST when it was the intermediate or the final
+	 * file, and "cp -a" then renamed another name over it, which left
+	 * an intermediate that pointed to itself; any other one got
+	 * replaced by the final file once the count came to the number it
+	 * ends with.  */
+	if (!first_link && is_name_of_chain(link, intermediate)) {
+		poke_reg(tracee, SYSARG_RESULT, 0);
+		set_sysnum(tracee, PR_void);
+		return 0;
+	}
+
 	if (first_link) {
 		/* Reserve a free intermediate by creating it, pointing to
 		 * the final file the original one is about to become, since
@@ -887,7 +1423,9 @@ static int move_and_symlink_path(Tracee *tracee, Reg sysarg, Reg link_target_sys
 		 * behind is not replaced either, and nothing is moved when
 		 * there's no free slot left.  The suffix has 4 digits, so
 		 * up to 9999 files of the same name can be linked at once:
-		 * per directory, or in the whole l2s directory.  */
+		 * per directory, or in the whole l2s directory.  A slot
+		 * whose names would include the new link is skipped too, for
+		 * the reason given above.  */
 		for (intermediate_suffix = 1; ; intermediate_suffix++) {
 			if (intermediate_suffix > 9999)
 				return -EMLINK;
@@ -896,6 +1434,9 @@ static int move_and_symlink_path(Tracee *tracee, Reg sysarg, Reg link_target_sys
 			if (status < 0 || status >= PATH_MAX)
 				return -ENAMETOOLONG;
 			sprintf(new_intermediate, "%s%04d", intermediate, intermediate_suffix);
+
+			if (is_name_of_chain(link, new_intermediate))
+				continue;
 
 			if (l2s_lstat(final, &statl) == 0)
 				continue;
@@ -945,9 +1486,13 @@ static int move_and_symlink_path(Tracee *tracee, Reg sysarg, Reg link_target_sys
 		if (status < 0)
 			return status;
 
-		status = l2s_rename(final, new_final);
+		/* The count can't be recorded when its name is taken:
+		 * the file can't get one more link, then.  */
+		status = rename_final(final, new_final);
+		if (status == -EEXIST)
+			return -EMLINK;
 		if (status < 0)
-			return -errno;
+			return status;
 		status = notify_extensions(tracee, LINK2SYMLINK_RENAME, (intptr_t) final, (intptr_t) new_final);
 		if (status < 0)
 			return status;
@@ -962,8 +1507,8 @@ static int move_and_symlink_path(Tracee *tracee, Reg sysarg, Reg link_target_sys
 	}
 
 	/* Perform symlink() operation within PRoot.  */
-	status = read_path(tracee, final, peek_reg(tracee, CURRENT, link_target_sysarg));
-	if (status >= 0 && symlink(intermediate, final) < 0)
+	status = 0;
+	if (symlink(intermediate, link) < 0)
 		status = -errno;
 	if (status < 0) {
 		(void) decrement_intermediate_count(tracee, original, intermediate);
@@ -1007,9 +1552,16 @@ static int decrement_intermediate_count(Tracee *tracee, const char original[PATH
 		if (status < 0)
 			return status;
 
-		status = l2s_rename(final, new_final);
+		/* Nor can a lower count: the one recorded is then too
+		 * high, which only keeps the file longer.  */
+		status = rename_final(final, new_final);
+		if (status == -EEXIST) {
+			VERBOSE(tracee, 1, "link2symlink: \"%s\" is in the way, the count of \"%s\" is left as is",
+				new_final, final);
+			return 0;
+		}
 		if (status < 0)
-			return -errno;
+			return status;
 		status = notify_extensions(tracee, LINK2SYMLINK_RENAME, (intptr_t) final, (intptr_t) new_final);
 		if (status < 0)
 			return status;
@@ -1079,6 +1631,34 @@ static int remember_removed_link(Extension *extension, Reg sysarg)
 }
 
 /**
+ * Copy in @chain the path of the intermediate of the chain @path -- a
+ * host path -- belongs to: the one a faked hard link points to, or the
+ * intermediate @path is, or the one of the final file @path is -- only
+ * the latter when @symlink_checked, as the caller already knows @path
+ * is no symbolic link to a name of this extension.  This function
+ * returns -errno if @path belongs to no chain, otherwise 0.
+ */
+static int get_chain(const char path[PATH_MAX], char chain[PATH_MAX], bool symlink_checked)
+{
+	size_t length;
+
+	if (!symlink_checked && read_faked_hard_link(path, chain) == 0) {
+		if (is_intermediate_of(path, chain))
+			strcpy(chain, path);
+		return 0;
+	}
+
+	if (!is_final_file(path))
+		return -EINVAL;
+
+	length = strrchr(path, '.') - path;
+	memcpy(chain, path, length);
+	chain[length] = '\0';
+
+	return 0;
+}
+
+/**
  * Prepare the rename(2) of the path @old_sysarg names to the one
  * @new_sysarg names, with the renameat2(2) @flags.  This function
  * returns -errno if an error occured, otherwise 0.
@@ -1088,44 +1668,108 @@ static int prepare_rename(Extension *extension, Reg old_sysarg, Reg new_sysarg, 
 	Tracee *tracee = TRACEE(extension);
 	Link2SymlinkConfig *config;
 	char old_path[PATH_MAX];
-	char old_intermediate[PATH_MAX];
-	ssize_t size;
+	char new_path[PATH_MAX];
+	char old_chain[PATH_MAX];
+	char new_chain[PATH_MAX];
+	bool old_internal;
+	bool new_internal;
 	int status;
+
+	/* Note: these paths were already canonicalized.  */
+	status = read_path(tracee, old_path, peek_reg(tracee, CURRENT, old_sysarg));
+	if (status < 0)
+		return status;
+
+	status = read_path(tracee, new_path, peek_reg(tracee, CURRENT, new_sysarg));
+	if (status < 0)
+		return status;
+
+	/* The files of a chain have to stay where the names of their
+	 * file point to: moving one away, or replacing it, left all
+	 * these names dangling.  The tracee reaches them only by their
+	 * own names, as they are not listed, c.f. is_internal_file().  */
+	old_internal = is_internal_file(old_path, DT_UNKNOWN);
+	new_internal = is_internal_file(new_path, DT_UNKNOWN);
 
 	/* Neither of these removes the new name: RENAME_NOREPLACE fails
 	 * when it exists, RENAME_EXCHANGE gives it to the old file.  */
-	if ((flags & (RENAME_NOREPLACE | RENAME_EXCHANGE)) != 0)
+	if ((flags & (RENAME_NOREPLACE | RENAME_EXCHANGE)) != 0) {
+		if (old_internal || ((flags & RENAME_EXCHANGE) != 0 && new_internal))
+			return -EBUSY;
 		return 0;
+	}
 
 	status = remember_removed_link(extension, new_sysarg);
 	if (status < 0)
 		return status;
 
+	/* The chain of the new name, if any: a faked hard link or an
+	 * intermediate -- both remembered above as symbolic links to a
+	 * name of this extension -- or a final file.  */
 	config = get_config(extension, false);
-	if (config == NULL || config->removed_link[0] == '\0')
-		return 0;
+	if (config != NULL && config->removed_link[0] != '\0') {
+		if (is_intermediate_of(config->removed_link, config->removed_intermediate))
+			strcpy(new_chain, config->removed_link);
+		else
+			strcpy(new_chain, config->removed_intermediate);
+	}
+	else if (get_chain(new_path, new_chain, true) < 0)
+		return old_internal ? -EBUSY : 0;
 
-	/* Note: this path was already canonicalized.  */
-	size = read_string(tracee, old_path, peek_reg(tracee, CURRENT, old_sysarg), PATH_MAX);
-	if (size < 0)
-		return size;
-	if (size >= PATH_MAX)
-		return -ENAMETOOLONG;
+	if (get_chain(old_path, old_chain, false) < 0 || !is_same_entry(old_chain, new_chain)) {
+		if (!old_internal && !new_internal)
+			return 0;
 
-	if (read_faked_hard_link(old_path, old_intermediate) < 0
-	    || strcmp(old_intermediate, config->removed_intermediate) != 0)
-		return 0;
+		if (config != NULL)
+			config->removed_link[0] = '\0';
+		return -EBUSY;
+	}
 
 	/* Both names are links to the same file -- or are the same
 	 * name -- in which case rename(2) does nothing.  The kernel
 	 * sees two different symbolic links though, and would replace
 	 * the new one with the old one, that is, remove the old name.
-	 * Have it rename the old name onto itself instead: that is the
-	 * very same no-op, behind the very same checks (EROFS, ...).  */
+	 * The same goes for the files of the chain, which are names of
+	 * that file to the tracee, c.f. resolve_faked_hard_link(): the
+	 * kernel would have replaced the intermediate with a faked hard
+	 * link that points to it, that is, to itself.  Have it rename
+	 * the old name onto itself instead: that is the very same no-op,
+	 * behind the very same checks (EROFS, ...).  */
 	poke_reg(tracee, new_sysarg, peek_reg(tracee, CURRENT, old_sysarg));
-	config->removed_link[0] = '\0';
+	if (config != NULL)
+		config->removed_link[0] = '\0';
 
 	return 0;
+}
+
+/**
+ * Keep the file of a chain @sysarg names, if it does, from being
+ * removed: it is no name of its own, but the one all the names of its
+ * file go through, c.f. is_internal_file().  Removing it left them all
+ * dangling, and the file behind.  The tracee reaches these files only
+ * by their own names -- an archive made by an older PRoot may record
+ * them, for instance -- and to the tracee they are one more name of
+ * their file, c.f. resolve_faked_hard_link(), which isn't counted: its
+ * removal leaves the other names as they are.  This function returns 1
+ * if the syscall was answered, -errno if an error occured, otherwise 0.
+ */
+static int keep_internal_file(Tracee *tracee, Reg sysarg)
+{
+	char path[PATH_MAX];
+	int status;
+
+	/* Note: this path was already canonicalized.  */
+	status = read_path(tracee, path, peek_reg(tracee, CURRENT, sysarg));
+	if (status < 0)
+		return status;
+
+	if (!is_internal_file(path, DT_UNKNOWN))
+		return 0;
+
+	poke_reg(tracee, SYSARG_RESULT, 0);
+	set_sysnum(tracee, PR_void);
+
+	return 1;
 }
 
 /**
@@ -1231,20 +1875,29 @@ static int get_faked_hard_link_type(const char path[PATH_MAX])
 }
 
 /**
- * Give the faked hard links listed by the getdents(2) or getdents64(2)
- * @tracee has just performed the type lstat(2) reports for them, instead
- * of DT_LNK, the type of the symbolic links they really are.  Programs
- * that rely on d_type -- "find -type f", ripgrep, Rust's
- * DirEntry::file_type(), Python's DirEntry.is_symlink() -- otherwise see
- * a symbolic link where lstat(2) sees a regular file, then skip it or
- * trip over the contradiction.
+ * Rewrite the listing the getdents(2) or getdents64(2) @tracee has just
+ * performed:
  *
- * Intermediates are left alone: they are symbolic links to statx(2),
- * hence to most recent programs, even though the stat(2) family reports
- * them as the file they point to, c.f. handle_sysexit_end().
+ * - The intermediates and final files of the chains this extension
+ *   made are left out, c.f. is_internal_file().  They used to be listed
+ *   like any name of their file, so programs that copy a directory --
+ *   "cp -a", tar(1) -- made them names of the copy as well, which then
+ *   collided with the files of the chains of the copy itself; and
+ *   "rm -rf" removed them along with the names of their file, at the
+ *   names it had listed them by, while removing those names renamed
+ *   them, so a final file was left behind.
+ *
+ * - The faked hard links get the type lstat(2) reports for them,
+ *   instead of DT_LNK, the type of the symbolic links they really are.
+ *   Programs that rely on d_type -- "find -type f", ripgrep, Rust's
+ *   DirEntry::file_type(), Python's DirEntry.is_symlink() -- otherwise
+ *   see a symbolic link where lstat(2) sees a regular file, then skip
+ *   it or trip over the contradiction.
  *
  * This syscall is never failed: an entry that can't be checked is left
- * as the kernel reported it.
+ * as the kernel reported it.  When every entry it returned is left out,
+ * it is made again -- a result of 0 would mean the end of the
+ * directory.
  */
 static int handle_getdents_exit(Tracee *tracee)
 {
@@ -1256,10 +1909,11 @@ static int handle_getdents_exit(Tracee *tracee)
 	size_t name_offset;
 	size_t type_offset;
 	size_t first_modified;
-	size_t last_modified;
 	size_t offset;
 	size_t length;
+	size_t kept;
 	unsigned short reclen;
+	unsigned char type;
 	const char *name;
 	char *buffer;
 	word_t address;
@@ -1270,6 +1924,12 @@ static int handle_getdents_exit(Tracee *tracee)
 	if (status <= 0)
 		return 0;
 	length = status;
+
+	/* Another extension -- hidden_files -- already asked for this
+	 * syscall to be made again: these entries are going to be
+	 * replaced, and they are checked once that is done.  */
+	if (has_chained_syscalls(tracee))
+		return 0;
 
 	/* The first argument is overwritten by the result on some
 	 * architectures, hence ORIGINAL.  */
@@ -1299,10 +1959,16 @@ static int handle_getdents_exit(Tracee *tracee)
 	if (status < 0)
 		return 0;
 
+	/* The records kept are moved down over the ones left out: @kept
+	 * is where the next one goes, and @first_modified is the first
+	 * byte that differs from what the kernel wrote.  */
 	first_modified = length;
-	last_modified = 0;
+	kept = 0;
 
 	for (offset = 0; offset + name_offset < length; offset += reclen) {
+		bool left_out = false;
+		int new_type = -1;
+
 		memcpy(&reclen, buffer + offset + reclen_offset, sizeof(reclen));
 
 		/* Room for an empty name at least, plus d_type at the end
@@ -1311,48 +1977,272 @@ static int handle_getdents_exit(Tracee *tracee)
 			break;
 
 		type_offset = (dirent64 ? 18 : reclen - 1u);
-		if ((unsigned char) buffer[offset + type_offset] != DT_LNK)
-			continue;
+		type = (unsigned char) buffer[offset + type_offset];
 
 		name = buffer + offset + name_offset;
 		if (memchr(name, '\0', reclen - name_offset) == NULL)
 			break;
 
-		/* Only now that it's needed: most directories hold no
-		 * symbolic link at all.  */
-		if (!directory_known) {
-			status = readlink_proc_pid_fd(tracee->pid, fd, directory);
-			if (status < 0 || directory[0] != '/')
-				return 0;
-			if (strcmp(directory, "/") == 0)
-				directory[0] = '\0';
-			directory_known = true;
+		/* Only names of this extension, and symbolic links: most
+		 * entries are neither, and need no syscall at all.  */
+		if (type == DT_LNK || strncmp(name, PREFIX, strlen(PREFIX)) == 0) {
+			if (!directory_known) {
+				status = readlink_proc_pid_fd(tracee->pid, fd, directory);
+				if (status < 0 || directory[0] != '/')
+					break;
+				if (strcmp(directory, "/") == 0)
+					directory[0] = '\0';
+				directory_known = true;
+			}
+
+			status = snprintf(path, PATH_MAX, "%s/%s", directory, name);
+			if (status >= 0 && status < PATH_MAX) {
+				if (is_internal_file(path, type))
+					left_out = true;
+				else if (type == DT_LNK) {
+					status = get_faked_hard_link_type(path);
+					if (status >= 0 && status != DT_LNK)
+						new_type = status;
+				}
+			}
 		}
 
-		status = snprintf(path, PATH_MAX, "%s/%s", directory, name);
-		if (status < 0 || status >= PATH_MAX)
+		if (left_out) {
+			if (first_modified == length)
+				first_modified = kept;
 			continue;
+		}
 
-		status = get_faked_hard_link_type(path);
-		if (status < 0 || status == DT_LNK)
-			continue;
+		if (kept != offset) {
+			memmove(buffer + kept, buffer + offset, reclen);
+			if (first_modified == length)
+				first_modified = kept;
+		}
 
-		buffer[offset + type_offset] = status;
+		if (new_type >= 0) {
+			buffer[kept + type_offset] = new_type;
+			if (first_modified == length)
+				first_modified = kept + type_offset;
+		}
 
-		if (first_modified == length)
-			first_modified = offset + type_offset;
-		last_modified = offset + type_offset;
+		kept += reclen;
+	}
+
+	/* Whatever couldn't be parsed is left as is, after the records
+	 * that were.  */
+	if (offset < length) {
+		if (kept != offset)
+			memmove(buffer + kept, buffer + offset, length - offset);
+		kept += length - offset;
 	}
 
 	if (first_modified == length)
 		return 0;
 
-	/* Only the span of the entries that changed: without
-	 * process_vm_writev(2), this is written word by word.  */
-	(void) write_data(tracee, address + first_modified, buffer + first_modified,
-			last_modified - first_modified + 1);
+	if (kept == 0) {
+		status = register_chained_syscall(tracee, get_sysnum(tracee, ORIGINAL),
+						peek_reg(tracee, ORIGINAL, SYSARG_1),
+						peek_reg(tracee, ORIGINAL, SYSARG_2),
+						peek_reg(tracee, ORIGINAL, SYSARG_3),
+						0, 0, 0);
+		if (status < 0)
+			VERBOSE(tracee, 1, "link2symlink: can't list the directory further, status=%d", status);
+		return 0;
+	}
+
+	/* Only from the first byte that changed -- nothing when only
+	 * the last records were left out: without process_vm_writev(2),
+	 * this is written word by word.  */
+	if (kept > first_modified) {
+		status = write_data(tracee, address + first_modified, buffer + first_modified,
+				    kept - first_modified);
+		if (status < 0)
+			return 0;
+	}
+
+	if (kept != length)
+		poke_reg(tracee, SYSARG_RESULT, kept);
 
 	return 0;
+}
+
+/**
+ * Give the owner of the directory @path every permission on it, and copy
+ * in @mode the one to restore.  The tracee was granted what it needed
+ * for the duration of its syscall only, by fake_id0 typically -- c.f.
+ * decrement_removed_link_count() -- and what this extension does to
+ * the files it made is its own business.  This function returns false
+ * if the mode was left as is.
+ */
+static bool grant_permissions(const char *path, mode_t *mode)
+{
+	struct stat statd;
+
+	if (stat(path, &statd) < 0 || !S_ISDIR(statd.st_mode))
+		return false;
+
+	if ((statd.st_mode & S_IRWXU) == S_IRWXU)
+		return false;
+
+	if (chmod(path, (statd.st_mode & 07777) | S_IRWXU) < 0)
+		return false;
+
+	*mode = statd.st_mode & 07777;
+	return true;
+}
+
+/**
+ * Remove the directory @path -- a host path -- that the tracee couldn't
+ * remove because it isn't empty, if all it contains is the files of
+ * chains this extension made, c.f. is_internal_file().  To the tracee
+ * this directory is empty: it lists nothing in it.  The files of a
+ * chain are kept next to the first name of their file, unless
+ * PROOT_L2S_DIR is set, so they remain once that name is gone while
+ * others are left in other directories: such a directory couldn't be
+ * removed, not even by "rm -rf" of a tree that contains these other
+ * names too -- cargo-clean(1) of Rust's hard-linked build outputs, for
+ * instance -- as it got there first.  These chains are removed along
+ * with it, like "rm -rf" removed them when they were listed: the names
+ * left elsewhere are dangling from then on, as they already were then.
+ * The l2s directory itself is never emptied this way.  This function
+ * returns -ENOTEMPTY if the directory has to be left as is, otherwise
+ * the status of rmdir(2).
+ */
+static int remove_internal_files(Tracee *tracee, const char path[PATH_MAX])
+{
+	char parent[PATH_MAX];
+	char entry_path[PATH_MAX];
+	struct dirent *entry;
+	struct stat statd;
+	struct stat statl;
+	char **entries = NULL;
+	size_t nb_entries = 0;
+	bool granted = false;
+	mode_t parent_mode;
+	mode_t mode = 0;
+	char *slash;
+	size_t i;
+	DIR *directory;
+	int status;
+
+	/* The one PRoot uses, whatever its name is now.  */
+	if (   get_l2s_directory()
+	    && stat(path, &statd) == 0
+	    && (l2s_directory_fd >= 0
+		? fstat(l2s_directory_fd, &statl) == 0
+		: stat(l2s_directory, &statl) == 0)
+	    && statd.st_dev == statl.st_dev
+	    && statd.st_ino == statl.st_ino)
+		return -ENOTEMPTY;
+
+	directory = opendir(path);
+	if (directory == NULL && errno == EACCES) {
+		granted = grant_permissions(path, &mode);
+		if (granted)
+			directory = opendir(path);
+	}
+	if (directory == NULL) {
+		status = -ENOTEMPTY;
+		goto end;
+	}
+
+	while ((entry = readdir(directory)) != NULL) {
+		char **tmp;
+
+		if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0)
+			continue;
+
+		status = snprintf(entry_path, PATH_MAX, "%s/%s", path, entry->d_name);
+		if (status < 0 || status >= PATH_MAX || !is_internal_file(entry_path, entry->d_type))
+			break;
+
+		tmp = talloc_realloc(tracee->ctx, entries, char *, nb_entries + 1);
+		if (tmp == NULL)
+			break;
+		entries = tmp;
+
+		entries[nb_entries] = talloc_strdup(entries, entry_path);
+		if (entries[nb_entries] == NULL)
+			break;
+		nb_entries++;
+	}
+
+	/* Not this extension's business when something else is left --
+	 * something hidden from the tracee otherwise, or that appeared in
+	 * the meantime.  */
+	status = (entry != NULL || nb_entries == 0) ? -ENOTEMPTY : 0;
+	closedir(directory);
+	if (status < 0)
+		goto end;
+
+	for (i = 0; i < nb_entries; i++) {
+		status = unlink(entries[i]);
+		if (status < 0 && errno == EACCES && !granted) {
+			granted = grant_permissions(path, &mode);
+			if (granted)
+				status = unlink(entries[i]);
+		}
+		if (status < 0) {
+			VERBOSE(tracee, 1, "link2symlink: can't remove \"%s\", errno=%d", entries[i], errno);
+			status = -ENOTEMPTY;
+			goto end;
+		}
+
+		if (is_l2s_file(entries[i]))
+			(void) notify_extensions(tracee, LINK2SYMLINK_UNLINK, (intptr_t) entries[i], 0);
+	}
+
+	status = (rmdir(path) < 0 ? -errno : 0);
+	if (status == -EACCES) {
+		strcpy(parent, path);
+		slash = strrchr(parent, '/');
+		if (slash != NULL && slash != parent) {
+			*slash = '\0';
+			if (grant_permissions(parent, &parent_mode)) {
+				status = (rmdir(path) < 0 ? -errno : 0);
+				(void) chmod(parent, parent_mode);
+			}
+		}
+	}
+
+	if (status == 0)
+		return 0;
+end:
+	if (granted)
+		(void) chmod(path, mode);
+
+	return status;
+}
+
+/**
+ * Let the rmdir(2) -- or unlinkat(AT_REMOVEDIR) -- @tracee has just
+ * performed on the path its @sysarg names succeed where only files of
+ * this extension made the directory not empty, c.f.
+ * remove_internal_files().
+ */
+static void handle_rmdir_exit(Tracee *tracee, Reg sysarg)
+{
+	char path[PATH_MAX];
+	int result;
+	int status;
+
+	/* POSIX allows EEXIST too.  */
+	result = (int) peek_reg(tracee, CURRENT, SYSARG_RESULT);
+	if (result != -ENOTEMPTY && result != -EEXIST)
+		return;
+
+	/* Note: this path was already canonicalized.  The first
+	 * argument is overwritten by the result on some architectures,
+	 * hence MODIFIED.  */
+	status = read_path(tracee, path, peek_reg(tracee, MODIFIED, sysarg));
+	if (status < 0)
+		return;
+
+	status = remove_internal_files(tracee, path);
+	if (status == -ENOTEMPTY)
+		return;
+
+	poke_reg(tracee, SYSARG_RESULT, (word_t) status);
 }
 
 /**
@@ -1463,8 +2353,17 @@ static int handle_sysexit_end(Extension *extension)
 				strcpy(intermediate,original);
 				goto intermediate_proc;
 			} else {
+				/* Not every file named like this is one of
+				 * this extension: the tracee can make some,
+				 * by extracting an archive that contains them
+				 * for instance.  Only a final file has an
+				 * intermediate that points to it.  */
+				if (status < 0 || !is_final_file(original))
+					return 0;
+
 				strcpy(final,original);
-				goto final_proc;
+				finalStat = statl;
+				goto final_proc_stat;
 			}
 		}
 
@@ -1478,7 +2377,7 @@ static int handle_sysexit_end(Extension *extension)
 		 * dangling symbolic link it is.  Failing this syscall made it
 		 * impossible to lstat(2), hence to list or to remove with
 		 * most tools.  */
-		if (my_readlink(original, intermediate) < 0)
+		if (read_chain_link(original, intermediate) < 0)
 			return 0;
 
 		name = strrchr(intermediate, '/');
@@ -1494,9 +2393,12 @@ static int handle_sysexit_end(Extension *extension)
 		if (read_intermediate(intermediate, final) < 0)
 			return 0;
 
-		final_proc:
+		if (lstat(final, &finalStat) < 0)
+			return 0;
+
+		final_proc_stat:
 		link_count = get_link_count(final);
-		if (link_count < 0 || lstat(final, &finalStat) < 0)
+		if (link_count < 0)
 			return 0;
 
 		finalStat.st_nlink = link_count;
@@ -1526,8 +2428,17 @@ static int handle_sysexit_end(Extension *extension)
 	case PR_renameat:                  //int renameat(int olddirfd, const char *oldpath, int newdirfd, const char *newpath);
 	case PR_renameat2:                 //int renameat2(int olddirfd, const char *oldpath, int newdirfd, const char *newpath, unsigned int flags);
 	case PR_unlink:                    //int unlink(const char *pathname);
+		forget_removed_link(extension);
+		return 0;
+
 	case PR_unlinkat:                  //int unlinkat(int dirfd, const char *pathname, int flags);
 		forget_removed_link(extension);
+		if ((peek_reg(tracee, ORIGINAL, SYSARG_3) & AT_REMOVEDIR) != 0)
+			handle_rmdir_exit(tracee, SYSARG_2);
+		return 0;
+
+	case PR_rmdir:                     //int rmdir(const char *pathname);
+		handle_rmdir_exit(tracee, SYSARG_1);
 		return 0;
 
 	case PR_creat:                     //int creat(const char *pathname, mode_t mode);
@@ -1572,6 +2483,11 @@ static void link2symlink_handle_statx(struct statx_syscall_state *state)
 	if (link_count < 0)
 		return;
 
+	/* Only a final file has an intermediate that points to it, c.f.
+	 * handle_sysexit_end().  */
+	if (!is_final_file(state->host_path))
+		return;
+
 	state->statx_buf.stx_nlink = link_count;
 
 	/* The statx() that PRoot let the kernel perform did succeed, so
@@ -1607,6 +2523,73 @@ static void remember_opened_link(Extension *extension, const char host_path[PATH
 }
 
 /**
+ * What the canonicalization of the guest path being translated found
+ * out about its final host path: whether it is a symlink, according to
+ * the lstat(2) made for its HOST_PATH event.  This spares translated_path()
+ * a readlink(2) that can't succeed, it's made for nearly every path.
+ * Not attached to a tracee: a translation is done at once, from its
+ * GUEST_PATH event to its TRANSLATED_PATH event.
+ */
+static struct {
+	/* Whether a translation is in progress, see the GUEST_PATH and
+	 * TRANSLATED_PATH events.  */
+	bool translating;
+
+	/* Whether the fields below describe the final host path of the
+	 * translation in progress.  */
+	bool known;
+
+	bool is_symlink;
+	char path[PATH_MAX];
+} final_host_path;
+
+/**
+ * Remember what lstat(2) reported for @host_path, the final component
+ * of the translation in progress, as @access tells.  The last one
+ * reported is the one the translation ends with: the target of the
+ * symlinks it follows comes after them.
+ */
+static void remember_final_host_path(const char *host_path, const HostPathAccess *access)
+{
+	size_t length;
+
+	if (!final_host_path.translating || !access->is_final)
+		return;
+
+	length = strlen(host_path);
+	if (length >= sizeof(final_host_path.path)) {
+		final_host_path.known = false;
+		return;
+	}
+
+	memcpy(final_host_path.path, host_path, length + 1);
+
+	/* When lstat(2) failed, readlink(2) would fail the same way:
+	 * there's no such file, or it can't be reached.  */
+	final_host_path.is_symlink = (access->lstat != NULL && S_ISLNK(access->lstat->st_mode));
+	final_host_path.known = true;
+}
+
+/**
+ * Tell whether @translated_path, the result of the translation that is
+ * ending, may be a symlink, then forget about this translation.  It is
+ * known not to be one when the canonicalization made lstat(2) on this
+ * very path and it didn't report a symlink -- the paths that end with
+ * "/" or "/." for instance aren't the ones it lstat()ed.
+ */
+static bool translated_path_may_be_symlink(const char translated_path[PATH_MAX])
+{
+	bool may_be_symlink = (   !final_host_path.known
+			       || final_host_path.is_symlink
+			       || strcmp(final_host_path.path, translated_path) != 0);
+
+	final_host_path.translating = false;
+	final_host_path.known = false;
+
+	return may_be_symlink;
+}
+
+/**
  * When @translated_path is a faked hard-link, replace it with the
  * point it (internally) points to.
  */
@@ -1615,6 +2598,9 @@ static void translated_path(Extension *extension, char translated_path[PATH_MAX]
 	Tracee *tracee = TRACEE(extension);
 	Link2SymlinkConfig *config;
 	char final[PATH_MAX];
+	bool may_be_symlink;
+
+	may_be_symlink = translated_path_may_be_symlink(translated_path);
 
 	/* Don't translate l2s symlinks if call is (un)link */
 	Sysnum sysnum = get_sysnum(tracee, ORIGINAL);
@@ -1636,7 +2622,7 @@ static void translated_path(Extension *extension, char translated_path[PATH_MAX]
 	 * not to -- lstat(2), open(O_NOFOLLOW), ... -- in which case
 	 * that is done here.  The name of that link is remembered the
 	 * same way, a faked hard link is a regular file to the tracee.  */
-	if (resolve_faked_hard_link(translated_path, final) == 0) {
+	if (may_be_symlink && resolve_faked_hard_link(translated_path, final) == 0) {
 		config = get_config(extension, true);
 		if (config != NULL)
 			strcpy(config->dereferenced_link, translated_path);
@@ -1782,6 +2768,7 @@ int link2symlink_callback(Extension *extension, ExtensionEvent event,
 			{ PR_renameat2,		FILTER_SYSEXIT },
 			{ PR_getdents,		FILTER_SYSEXIT },
 			{ PR_getdents64,	FILTER_SYSEXIT },
+			{ PR_rmdir,		FILTER_SYSEXIT },
 			FILTERED_SYSNUM_END,
 		};
 		extension->filtered_sysnums = filtered_sysnums;
@@ -1847,6 +2834,10 @@ int link2symlink_callback(Extension *extension, ExtensionEvent event,
 			 *   file is deleted, c.f. remember_removed_link().
 			 */
 
+			status = keep_internal_file(tracee, SYSARG_1);
+			if (status != 0)
+				return status < 0 ? status : 0;
+
 			status = remember_removed_link(extension, SYSARG_1);
 			if (status < 0)
 				return status;
@@ -1867,6 +2858,10 @@ int link2symlink_callback(Extension *extension, ExtensionEvent event,
 			 *   to end of original file -- once the file is deleted, c.f.
 			 *   remember_removed_link().
 			 */
+
+			status = keep_internal_file(tracee, SYSARG_2);
+			if (status != 0)
+				return status < 0 ? status : 0;
 
 			status = remember_removed_link(extension, SYSARG_2);
 			if (status < 0)
@@ -1964,10 +2959,17 @@ int link2symlink_callback(Extension *extension, ExtensionEvent event,
 		if (config != NULL)
 			config->dereferenced_link[0] = '\0';
 
+		final_host_path.translating = true;
+		final_host_path.known = false;
 		return 0;
 	}
 
+	case HOST_PATH:
+		remember_final_host_path((const char *) data1, (const HostPathAccess *) data2);
+		return 0;
+
 	case SYMLINK_DEREFERENCED:
+		repair_chain_link((const char *) data1, (char *) data2);
 		remember_dereferenced_link(extension, (const char *) data1, (const char *) data2);
 		return 0;
 

@@ -131,11 +131,12 @@ static inline Finality next_component(char component[NAME_MAX], const char **cur
  * path into @host_path.  Also, this function checks that a non-final
  * component is either a directory (returned value is 0) or a symlink
  * (returned value is 1), otherwise it returns -errno (-ENOENT or
- * -ENOTDIR).
+ * -ENOTDIR).  See canonicalize_in() for @resolves_final.
  */
-static inline int substitute_binding_stat(Tracee *tracee, Finality finality, unsigned int recursion_level,
+static inline int substitute_binding_stat(Tracee *tracee, Finality finality, bool resolves_final,
 					const char guest_path[PATH_MAX], char host_path[PATH_MAX])
 {
+	HostPathAccess access;
 	struct stat statl;
 	int status;
 
@@ -144,19 +145,15 @@ static inline int substitute_binding_stat(Tracee *tracee, Finality finality, uns
 	if (status < 0)
 		return status;
 
-	/* Don't notify extensions during the initialization of a binding.  */
-	if (tracee->glue_type == 0) {
-		status = notify_extensions(tracee, HOST_PATH, (intptr_t)host_path,
-					IS_FINAL(finality) && recursion_level == 0);
-		if (status < 0)
-			return status;
-	}
-
 	statl.st_mode = 0;
+	access.lstat = NULL;
 	if (should_skip_file_access_due_to_f2fs_bug(tracee, host_path)) {
 		status = -ENOENT;
 	} else {
 		status = lstat(host_path, &statl);
+		if (status == 0)
+			access.lstat = &statl;
+
 		/* /linkerconfig directory is present and accessible on Android,
 		 * but cannot be stat()'d, use hardcoded stat if access was denied
 		 *
@@ -166,6 +163,21 @@ static inline int substitute_binding_stat(Tracee *tracee, Finality finality, uns
 			status = 0;
 			statl.st_mode = S_IFDIR;
 		}
+	}
+
+	/* Don't notify extensions during the initialization of a
+	 * binding.  They are notified after lstat(2) so that they can
+	 * reuse its result: it doesn't depend on the permissions of
+	 * this host path, only on the ones of its parent directories,
+	 * which were already notified.  */
+	if (tracee->glue_type == 0) {
+		int status2;
+
+		access.is_final = IS_FINAL(finality) && resolves_final;
+		status2 = notify_extensions(tracee, HOST_PATH, (intptr_t) host_path,
+					(intptr_t) &access);
+		if (status2 < 0)
+			return status2;
 	}
 
 	/* Build the glue between the hostfs and the guestfs during
@@ -187,17 +199,18 @@ static inline int substitute_binding_stat(Tracee *tracee, Finality finality, uns
 }
 
 /**
- * Copy in @guest_path the canonicalization (see `man 3 realpath`) of
- * @user_path regarding to @tracee->root.  The path to canonicalize
- * could be either absolute or relative to @guest_path. When the last
- * component of @user_path is a link, it is dereferenced only if
- * @deref_final is true -- it is useful for syscalls like lstat(2).
- * The parameter @recursion_level should be set to 0 unless you know
- * what you are doing. This function returns -errno if an error
- * occured, otherwise it returns 0.
+ * Same as canonicalize(), but when @root isn't NULL, the resolution is
+ * scoped to @root -- a canonicalized guest path -- as for openat2(2)
+ * with RESOLVE_IN_ROOT, see canonicalize_in_root().  @resolves_final
+ * tells whether the final component of @user_path is the final one of
+ * the whole translation: @user_path is the path to translate, or the
+ * content of a symlink that ends it.  The file this latter leads to is
+ * the one the syscall operates on, extensions are told so (see
+ * HostPathAccess).
  */
-int canonicalize(Tracee *tracee, const char *user_path, bool deref_final,
-		 char guest_path[PATH_MAX], unsigned int recursion_level)
+static int canonicalize_in(Tracee *tracee, const char *root, const char *user_path,
+			   bool deref_final, char guest_path[PATH_MAX],
+			   unsigned int recursion_level, bool resolves_final)
 {
 	char scratch_path[PATH_MAX];
 	Finality finality;
@@ -224,7 +237,7 @@ int canonicalize(Tracee *tracee, const char *user_path, bool deref_final,
 			return -EINVAL;
 	}
 	else
-		strcpy(guest_path, "/");
+		strcpy(guest_path, root != NULL ? root : "/");
 
 	/* Canonicalize recursely 'user_path' into 'guest_path'.  */
 	cursor = user_path;
@@ -246,7 +259,10 @@ int canonicalize(Tracee *tracee, const char *user_path, bool deref_final,
 		}
 
 		if (strcmp(component, "..") == 0) {
-			pop_component(guest_path);
+			/* As "/..", ".." from the root is the root.  */
+			if (   root == NULL
+			    || compare_paths(root, guest_path) != PATHS_ARE_EQUAL)
+				pop_component(guest_path);
 			if (IS_FINAL(finality))
 				finality = FINAL_SLASH;
 			continue;
@@ -261,7 +277,7 @@ int canonicalize(Tracee *tracee, const char *user_path, bool deref_final,
 		 * symlink.  For this latter case, we check that the
 		 * symlink points to a directory once it is
 		 * canonicalized, at the end of this loop.  */
-		status = substitute_binding_stat(tracee, finality, recursion_level, scratch_path, host_path);
+		status = substitute_binding_stat(tracee, finality, resolves_final, scratch_path, host_path);
 		if (status < 0)
 			return status;
 
@@ -312,6 +328,22 @@ int canonicalize(Tracee *tracee, const char *user_path, bool deref_final,
 				 * emulate some of them.  */
 				status = readlink_proc(tracee, scratch_path,
 						       proc_base, component, comparison);
+
+				/* The links of a process, like
+				 * "/proc/<PID>/fd/<FD>", are "magic": the
+				 * kernel doesn't follow them in a scoped
+				 * resolution.  "/proc/self" isn't, its
+				 * content is "<PID>", relative to the
+				 * directory it lies in, not to @root.  */
+				if (root != NULL && comparison == PATH1_IS_PREFIX
+				    && (status == CANONICALIZE || status == DONT_CANONICALIZE))
+					return -EXDEV;
+				if (root != NULL && status == CANONICALIZE) {
+					const char *pid = strrchr(scratch_path, '/');
+					if (pid != NULL)
+						memmove(scratch_path, pid + 1, strlen(pid + 1) + 1);
+				}
+
 				switch (status) {
 				case CANONICALIZE:
 					/* The symlink is already dereferenced,
@@ -363,13 +395,15 @@ int canonicalize(Tracee *tracee, const char *user_path, bool deref_final,
 		 * is/contains a link, moreover if it is not an
 		 * absolute link then it is relative to
 		 * 'guest_path'. */
-		status = canonicalize(tracee, scratch_path, true, guest_path, recursion_level + (++symlinks_followed));
+		status = canonicalize_in(tracee, root, scratch_path, true, guest_path,
+					 recursion_level + (++symlinks_followed),
+					 resolves_final && IS_FINAL(finality));
 		if (status < 0)
 			return status;
 
 		/* Check that a non-final canonicalized/dereferenced
 		 * symlink exists and is a directory.  */
-		status = substitute_binding_stat(tracee, finality, recursion_level, guest_path, host_path);
+		status = substitute_binding_stat(tracee, finality, resolves_final, guest_path, host_path);
 		if (status < 0)
 			return status;
 
@@ -407,4 +441,41 @@ int canonicalize(Tracee *tracee, const char *user_path, bool deref_final,
 	}
 
 	return 0;
+}
+
+/**
+ * Copy in @guest_path the canonicalization (see `man 3 realpath`) of
+ * @user_path regarding to @tracee->root.  The path to canonicalize
+ * could be either absolute or relative to @guest_path. When the last
+ * component of @user_path is a link, it is dereferenced only if
+ * @deref_final is true -- it is useful for syscalls like lstat(2).
+ * The parameter @recursion_level should be set to 0 unless you know
+ * what you are doing. This function returns -errno if an error
+ * occured, otherwise it returns 0.
+ */
+int canonicalize(Tracee *tracee, const char *user_path, bool deref_final,
+		 char guest_path[PATH_MAX], unsigned int recursion_level)
+{
+	return canonicalize_in(tracee, NULL, user_path, deref_final, guest_path,
+			       recursion_level, recursion_level == 0);
+}
+
+/**
+ * Copy in @guest_path the canonicalization of @user_path as if @root,
+ * a canonicalized guest path, were the root directory, like openat(2)
+ * does with RESOLVE_IN_ROOT: @user_path is relative to @root even if
+ * it's absolute, as are the absolute symbolic links met, and ".." from
+ * @root is @root.  The magic links of the processes in "/proc" aren't
+ * followed (-EXDEV).  See canonicalize() for the meaning of
+ * @deref_final.  This function returns -errno if an error occured,
+ * otherwise it returns 0.
+ */
+int canonicalize_in_root(Tracee *tracee, const char root[PATH_MAX], const char *user_path,
+			 bool deref_final, char guest_path[PATH_MAX])
+{
+	if (strnlen(root, PATH_MAX) >= PATH_MAX)
+		return -ENAMETOOLONG;
+
+	strcpy(guest_path, root);
+	return canonicalize_in(tracee, root, user_path, deref_final, guest_path, 0, true);
 }
