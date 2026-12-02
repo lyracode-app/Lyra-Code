@@ -75,6 +75,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import com.yukisoffd.lyracode.data.AppSettings
 import com.yukisoffd.lyracode.data.FontLibraryItem
+import com.yukisoffd.lyracode.plugins.CapabilityRegistry
+import com.yukisoffd.lyracode.plugins.LocalPluginExtensions
+import com.yukisoffd.lyracode.plugins.PluginExtensions
 import com.yukisoffd.lyracode.ssh.TerminalPalette
 import kotlinx.coroutines.launch
 import java.util.Locale
@@ -518,6 +521,9 @@ internal fun LanguageSettings(
     languageMode: String,
     onLanguageModeChange: (String) -> Unit,
 ) {
+    val extensions = LocalPluginExtensions.current
+    val pluginLanguages = remember(extensions) { CapabilityRegistry(extensions).languages }
+    val locale = LocalContext.current.resources.configuration.locales[0] ?: Locale.getDefault()
     KimiCardBox {
         Text(uiText(R.string.detail_language), style = MaterialTheme.typography.titleMedium)
         Text(
@@ -533,6 +539,10 @@ internal fun LanguageSettings(
         LanguageOptionRow(uiText(R.string.language_autonym_traditional_chinese), uiText(R.string.ui_traditional_chinese), AppSettings.LANGUAGE_ZH_TW, languageMode, onLanguageModeChange)
         KimiDivider()
         LanguageOptionRow(uiText(R.string.language_autonym_english), uiText(R.string.ui_english), AppSettings.LANGUAGE_EN, languageMode, onLanguageModeChange)
+        for (language in pluginLanguages) {
+            KimiDivider()
+            LanguageOptionRow(language.label.resolve(locale), language.locale, language.locale, languageMode, onLanguageModeChange)
+        }
     }
 }
 
@@ -996,7 +1006,9 @@ internal fun languageName(mode: String): String = when (AppSettings.normalizeLan
     AppSettings.LANGUAGE_ZH_CN -> uiText(R.string.ui_simplified_chinese)
     AppSettings.LANGUAGE_ZH_TW -> uiText(R.string.ui_traditional_chinese)
     AppSettings.LANGUAGE_EN -> uiText(R.string.ui_english)
-    else -> uiText(R.string.theme_name_system)
+    AppSettings.LANGUAGE_SYSTEM -> uiText(R.string.theme_name_system)
+    else -> PluginExtensions.registry.translations(AppSettings.normalizeLanguageMode(mode)).firstOrNull()?.label
+        ?.resolve(Locale.forLanguageTag(mode)) ?: uiText(R.string.ui_english)
 }
 
 internal fun refreshRateName(mode: String): String = when (mode) {

@@ -702,7 +702,10 @@ internal fun ModelServiceSettings(
     var key by remember(editKey) { mutableStateOf(current?.apiKey.orEmpty()) }
     var secondaryKeys by remember(editKey) { mutableStateOf(current?.secondaryApiKeys.orEmpty()) }
     var baseUrl by remember(editKey) { mutableStateOf(current?.baseUrl.orEmpty()) }
+    val pluginProtocols = com.yukisoffd.lyracode.plugins.LocalPluginExtensions.current.flatMap { it.protocols }
     var apiFormat by remember(editKey) { mutableStateOf(current?.apiFormat ?: ApiProfile.API_FORMAT_OPENAI) }
+    val usesPluginProtocol = apiFormat.startsWith("plugin_")
+    val selectedPluginProtocol = pluginProtocols.find { it.id == apiFormat }
     var chatPath by remember(editKey) { mutableStateOf(current?.chatPath ?: ApiProfile.defaultChatPath(apiFormat)) }
     var model by remember(editKey) { mutableStateOf(current?.selectedModel.orEmpty()) }
     var savedModels by remember(editKey) { mutableStateOf(current?.savedModels.orEmpty().joinToString("\n")) }
@@ -770,8 +773,8 @@ internal fun ModelServiceSettings(
             name = name.ifBlank { uiText(R.string.label_unnamed_platform) },
             apiKey = (listOf(key) + secondaryKeys).map(String::trim).firstOrNull(String::isNotBlank).orEmpty(),
             secondaryApiKeys = (listOf(key) + secondaryKeys).map(String::trim).filter(String::isNotBlank).distinct().drop(1),
-            baseUrl = baseUrl.ifBlank { defaultBaseUrlForApiFormat(apiFormat) },
-            chatPath = ApiProfile.normalizedChatPath(apiFormat, chatPath),
+            baseUrl = baseUrl.trim().ifBlank { if (usesPluginProtocol) "" else defaultBaseUrlForApiFormat(apiFormat) },
+            chatPath = ApiProfile.normalizedChatPath(apiFormat, chatPath.ifBlank { selectedPluginProtocol?.defaultPath.orEmpty() }),
             apiFormat = apiFormat,
             selectedModel = selected,
             savedModels = models.filter { it.isNotBlank() }.distinct(),
@@ -1107,11 +1110,7 @@ internal fun ModelServiceSettings(
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Text(uiText(R.string.label_api_format), style = MaterialTheme.typography.titleSmall)
                             MaterialButtonGroup(
-                                options = listOf(
-                                    ApiProfile.API_FORMAT_OPENAI to "OpenAI",
-                                    ApiProfile.API_FORMAT_ANTHROPIC to "Anthropic",
-                                    ApiProfile.API_FORMAT_GEMINI to "Gemini",
-                                ),
+                                options = com.yukisoffd.lyracode.plugins.ModelProvider.BuiltIn.entries.map { it.id to it.label },
                                 selected = apiFormat,
                                 onSelect = {
                                     selectApiFormat(it)
@@ -1122,51 +1121,68 @@ internal fun ModelServiceSettings(
                                     }
                                 },
                             )
-                            Text(
-                                apiFormatDescription(apiFormat),
-                                color = KimiMuted,
-                                style = MaterialTheme.typography.bodySmall,
-                            )
-                            Row(
-                                Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            ) {
-                                Text(
-                                    uiText(R.string.responses_api_enabled),
-                                    modifier = Modifier.weight(1f),
-                                    style = MaterialTheme.typography.titleSmall,
-                                )
-                                Switch(
-                                    checked = useResponsesApi && apiFormat == ApiProfile.API_FORMAT_OPENAI,
-                                    enabled = apiFormat == ApiProfile.API_FORMAT_OPENAI,
-                                    onCheckedChange = { useResponsesApi = it },
+                            pluginProtocols.forEach { protocol ->
+                                MaterialChoiceButton(
+                                    label = protocol.label.resolve(androidx.compose.ui.platform.LocalConfiguration.current.locales[0]),
+                                    selected = apiFormat == protocol.id,
+                                    onClick = {
+                                        val previousPath = pluginProtocols.find { it.id == apiFormat }?.defaultPath
+                                        if (chatPath.isBlank() || chatPath in knownProviderChatPaths() || chatPath == previousPath) {
+                                            chatPath = protocol.defaultPath
+                                        }
+                                        if (baseUrl in knownProviderBaseUrls()) baseUrl = ""
+                                        selectApiFormat(protocol.id)
+                                        useResponsesApi = false
+                                    },
                                 )
                             }
-                            Row(
-                                Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            ) {
+                            val formatHelp = if (usesPluginProtocol) {
+                                if (selectedPluginProtocol != null) uiText(R.string.plugins_protocol_help)
+                                else uiText(R.string.plugins_protocol_unavailable)
+                            } else apiFormatDescription(apiFormat)
+                            Text(formatHelp, color = KimiMuted, style = MaterialTheme.typography.bodySmall)
+                            if (!usesPluginProtocol) {
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    Text(
+                                        uiText(R.string.responses_api_enabled),
+                                        modifier = Modifier.weight(1f),
+                                        style = MaterialTheme.typography.titleSmall,
+                                    )
+                                    Switch(
+                                        checked = useResponsesApi && apiFormat == ApiProfile.API_FORMAT_OPENAI,
+                                        enabled = apiFormat == ApiProfile.API_FORMAT_OPENAI,
+                                        onCheckedChange = { useResponsesApi = it },
+                                    )
+                                }
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    Text(
+                                        uiText(R.string.gzip_request_bodies_enabled),
+                                        modifier = Modifier.weight(1f),
+                                        style = MaterialTheme.typography.titleSmall,
+                                    )
+                                    Switch(checked = gzipRequestBodies, onCheckedChange = { gzipRequestBodies = it; gzipRequestBodiesChanged = true })
+                                }
                                 Text(
-                                    uiText(R.string.gzip_request_bodies_enabled),
-                                    modifier = Modifier.weight(1f),
-                                    style = MaterialTheme.typography.titleSmall,
+                                    uiText(R.string.gzip_request_bodies_hint),
+                                    color = KimiMuted,
+                                    style = MaterialTheme.typography.bodySmall,
                                 )
-                                Switch(checked = gzipRequestBodies, onCheckedChange = { gzipRequestBodies = it; gzipRequestBodiesChanged = true })
                             }
-                            Text(
-                                uiText(R.string.gzip_request_bodies_hint),
-                                color = KimiMuted,
-                                style = MaterialTheme.typography.bodySmall,
-                            )
                             OutlinedTextField(value = baseUrl, onValueChange = { baseUrl = it }, modifier = Modifier.fillMaxWidth(), label = { Text(uiText(R.string.label_base_url)) }, singleLine = true)
                             OutlinedTextField(
                                 value = chatPath,
                                 onValueChange = { chatPath = it },
                                 modifier = Modifier.fillMaxWidth(),
                                 label = { Text(uiText(R.string.ui_request_path)) },
-                                placeholder = { Text(ApiProfile.defaultChatPath(apiFormat)) },
+                                placeholder = { Text(selectedPluginProtocol?.defaultPath ?: ApiProfile.defaultChatPath(apiFormat)) },
                                 singleLine = true,
                             )
                             Text(
@@ -1181,8 +1197,10 @@ internal fun ModelServiceSettings(
                                     style = MaterialTheme.typography.bodySmall,
                                 )
                             }
-                            Text(
-                                endpointHint(apiFormat, baseUrl, chatPath, useResponsesApi),
+                            if (!usesPluginProtocol || baseUrl.isNotBlank()) Text(
+                                if (usesPluginProtocol) baseUrl.trim().trimEnd('/') +
+                                    ApiProfile.normalizedChatPath(apiFormat, chatPath.ifBlank { selectedPluginProtocol?.defaultPath.orEmpty() })
+                                else endpointHint(apiFormat, baseUrl, chatPath, useResponsesApi),
                                 color = KimiMuted,
                                 style = MaterialTheme.typography.bodySmall,
                             )
@@ -1202,7 +1220,7 @@ internal fun ModelServiceSettings(
                         Text(uiText(R.string.ui_manage_enabled_models_1_s, enabledModels.size), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     OutlinedButton(
-                        enabled = reachabilityModels.isNotEmpty(),
+                        enabled = !usesPluginProtocol && reachabilityModels.isNotEmpty(),
                         onClick = { showReachabilityPage = true },
                         modifier = Modifier.fillMaxWidth(),
                         shape = KimiPillShape,
@@ -1218,6 +1236,7 @@ internal fun ModelServiceSettings(
                     ) {
                         Button(enabled = enabledModels.isNotEmpty(), onClick = { saveCurrentProfile() }, shape = KimiPillShape) { Text(uiText(R.string.file_editor_save)) }
                         OutlinedButton(
+                            enabled = !usesPluginProtocol,
                             modifier = Modifier.weight(1f),
                             onClick = {
                                 val draft = draftProfile()

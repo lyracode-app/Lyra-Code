@@ -71,6 +71,7 @@ internal object ApiProfileJson {
                 isHarness -> DeepSeekHarnessProtocol.BASE
                 chatGptAccountId.startsWith("codex:") -> ChatGptCodexProtocol.BASE
                 isChatGpt -> ChatGptProtocol.RESOURCE
+                format.startsWith("plugin_") -> item.optString("baseUrl")
                 else -> item.optString("baseUrl").ifBlank { defaultBaseUrl }
             },
             chatPath = if (isHarness) ApiProfile.DEFAULT_ANTHROPIC_CHAT_PATH else ApiProfile.normalizedChatPath(format, item.optString("chatPath")),

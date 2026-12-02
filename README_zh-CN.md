@@ -15,7 +15,7 @@
 </p>
 
 <p align="center">
-  <img alt="Version" src="https://img.shields.io/badge/version-4.3.2-blue" />
+  <img alt="Version" src="https://img.shields.io/badge/version-4.4.0-blue" />
   <img alt="Android" src="https://img.shields.io/badge/Android-8.0%2B-3DDC84?logo=android&logoColor=white" />
   <a href="https://github.com/termux/proot"><img alt="PRoot Linux" src="https://img.shields.io/badge/PRoot-Linux-FCC624?logo=linux&logoColor=black" /></a>
   <a href="https://github.com/termux/termux-app"><img alt="Termux" src="https://img.shields.io/badge/Termux-integrated-000000" /></a>
@@ -95,12 +95,27 @@ mkdir -p ~/.termux && (grep -qxF 'allow-external-apps=true' ~/.termux/termux.pro
 需要 JDK 17、Android SDK 37，以及 Android Studio 或命令行 Android SDK。最低支持 Android 8.0（API 26）。
 
 ```powershell
-.\gradlew.bat assembleDebug
+git submodule update --init --recursive
+.\gradlew.bat :app:assembleDebug
 ```
 
 APK 会生成到 `app/build/outputs/apk/debug/`。Release 签名应仅在本地配置，请勿提交签名密钥、keystore、API Key、`.env`、`local.properties` 或其他隐私文件。
 
 默认仅生成通用 APK；release 开启 R8 和资源裁剪。后续可通过 `-Plyra.abiSplits=true` 重新启用按架构分包。构建参数、体积分析和发布兼容说明见[安装包体积优化](docs/APK_SIZE.md)。
+
+### ComboLite 插件
+
+打开 **设置 → 插件 → 导入插件 APK** 安装本地插件。插件拥有 Lyra Code 的应用权限，签名与宿主不同时，ComboLite 会在安装前请求授权。安装后可在插件列表中打开或卸载。
+
+运行 `.\gradlew.bat :plugin-example:assembleDebug`，将 `examples/combolite-plugin/build/outputs/apk/debug/` 中的 APK 导入应用。示例按钮显示从 `onLoad` 收到的版本，每次点击计数加一。示例源码包含入口声明，以及宿主提供的 Compose 和 ComboLite 编译依赖。维护时运行 `git submodule update --remote third_party/ComboLite` 更新到 [fork 仓库](https://github.com/lyracode-app/ComboLite) 的最新提交，验证示例后在主仓库记录新的子模块指针。
+
+示例插件 1.1 还提供主应用的浅色与深色配色、读取 Android 电源状态的 `power_status` 工具，以及打开系统显示设置的插件操作。启用后即可在 **设置 → AI Agent 工具** 查找或单独关闭该工具。停用或卸载插件会同时撤下它的配色、工具和操作。
+
+开发者可在插件 APK 的 `assets/lyra-extension.json` 中声明扩展，格式见[示例清单](examples/combolite-plugin/src/main/assets/lyra-extension.json)。`version` 为 `1`，`theme`、`tools` 和 `actions` 均可选。
+
+- **主题**支持 `light` 和 `dark` 两套配色，`primary` 与 `background` 使用 `#RRGGBB`。对当前模式，宿主按包名字典序采用第一个已启用且提供该模式配色的插件，并保留用户原有的主题设置。
+- **Agent 工具**声明短名称、描述和对象类型的 JSON Schema。插件入口实现 `LyraToolPlugin.executeTool`，在插件进程的工作线程接收短名称和 JSON 参数，返回文本。宿主使用源自包名的稳定前缀区分不同插件的同名工具。常规对话使用现有工具审批流程。
+- **系统操作**声明名称和显示标签。用户点击后，宿主在插件进程的主线程调用 `LyraActionPlugin.performAction` 并传入当前 Activity。操作使用宿主已有的 Android 权限。接口由宿主提供，开发时使用 `compileOnly`，见[示例入口](examples/combolite-plugin/src/main/java/com/lyracode/example/plugin/ExamplePlugin.kt)。
 
 ## 安全说明
 

@@ -825,6 +825,10 @@ internal fun formatConversationYearMonth(
     systemLocale: Locale = Locale.getDefault(),
 ): String {
     val normalizedMode = AppSettings.normalizeLanguageMode(languageMode)
+    val pluginLocale = com.yukisoffd.lyracode.plugins.pluginLanguageTag(normalizedMode)?.let(Locale::forLanguageTag)
+    if (pluginLocale != null) {
+        return android.icu.text.DateFormat.getInstanceForSkeleton("yMMM", pluginLocale).format(Date(timestamp))
+    }
     val useEnglish = normalizedMode == AppSettings.LANGUAGE_EN ||
         (normalizedMode == AppSettings.LANGUAGE_SYSTEM && systemLocale.language == Locale.ENGLISH.language)
     return if (useEnglish) {

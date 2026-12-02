@@ -1,5 +1,7 @@
 package com.yukisoffd.lyracode
 
+import com.yukisoffd.lyracode.plugins.PluginContentOutlet
+
 import android.content.Context
 import android.net.Uri
 import android.provider.Settings
@@ -108,6 +110,16 @@ private const val PAGE_STATS = 4
 private const val PAGE_TASKS = 5
 private const val PAGE_ARCHIVE = 6
 private const val PAGE_SETTINGS = 7
+private val appPages = listOf(
+    "chat" to R.string.nav_tab_ai_chat,
+    "files" to R.string.nav_tab_files,
+    "terminal" to R.string.nav_tab_terminal,
+    "logs" to R.string.nav_tab_log,
+    "statistics" to R.string.nav_tab_statistics,
+    "tasks" to R.string.nav_tab_tasks,
+    "archive" to R.string.nav_tab_archive,
+    "settings" to R.string.nav_tab_settings,
+)
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalComposeUiApi::class)
 @Composable
@@ -173,16 +185,7 @@ internal fun LyraCodeApp(
                 }
             }
     }
-    val pages = listOf(
-        context.getString(R.string.nav_tab_ai_chat),
-        context.getString(R.string.nav_tab_files),
-        context.getString(R.string.nav_tab_terminal),
-        context.getString(R.string.nav_tab_log),
-        context.getString(R.string.nav_tab_statistics),
-        context.getString(R.string.nav_tab_tasks),
-        context.getString(R.string.nav_tab_archive),
-        context.getString(R.string.nav_tab_settings),
-    )
+    val pages = appPages.map { (_, title) -> uiText(title) }
     var selectedPage by rememberSaveable { mutableIntStateOf(PAGE_CHAT) }
     val safeSelectedPage = selectedPage.coerceIn(0, pages.lastIndex)
     val controllerStatus = controller.status.value
@@ -538,12 +541,14 @@ internal fun LyraCodeApp(
                         topBar = { renderAppTopBar(PAGE_CHAT) },
                     ) { targetPadding ->
                         Box(Modifier.padding(targetPadding)) {
-                            ChatScreen(
-                                controller = controller,
-                                settings = settings,
-                                termuxExecutor = termuxExecutor,
-                                keyboardLiftPx = chatKeyboardOffsetPx,
-                            )
+                            PluginContentOutlet("app.page.chat", page = true) {
+                                ChatScreen(
+                                    controller = controller,
+                                    settings = settings,
+                                    termuxExecutor = termuxExecutor,
+                                    keyboardLiftPx = chatKeyboardOffsetPx,
+                                )
+                            }
                         }
                     }
                     Box(
@@ -580,101 +585,103 @@ internal fun LyraCodeApp(
                     },
                     label = "page-transition",
                 ) { page ->
-                    when (page) {
-                        PAGE_CHAT -> ChatScreen(
-                            controller = controller,
-                            settings = settings,
-                            termuxExecutor = termuxExecutor,
-                            keyboardLiftPx = chatKeyboardOffsetPx,
-                        )
-                        PAGE_FILES -> FileManagerScreen(
-                            controller = controller,
-                            settings = settings,
-                            termuxExecutor = termuxExecutor,
-                            onExit = { selectedPage = PAGE_CHAT },
-                        )
-                        PAGE_TERMINAL -> TerminalScreen(
-                            settings = settings,
-                            sessionManager = sshTerminalSessionManager,
-                            localSessionManager = localProotTerminalSessionManager,
-                        )
-                        PAGE_LOG -> LogScreen(auditLogStore)
-                        PAGE_STATS -> UsageStatsScreen(
-                            controller = controller,
-                            showAboutDialog = showStatsAboutDialog,
-                            onDismissAboutDialog = { showStatsAboutDialog = false },
-                        )
-                        PAGE_TASKS -> TaskScreen(settings, downloadTaskManager, scheduledTaskManager)
-                        PAGE_ARCHIVE -> ArchivedConversationsScreen(controller)
-                        PAGE_SETTINGS -> SettingsScreen(
-                            settings = settings,
-                            controller = controller,
-                            workspaceManager = workspaceManager,
-                            termuxExecutor = termuxExecutor,
-                            mcpClientManager = mcpClientManager,
-                            sshExecutor = sshExecutor,
-                            systemCommandExecutor = systemCommandExecutor,
-                            webDavClient = webDavClient,
-                            fileTransferClient = fileTransferClient,
-                            backupManager = backupManager,
-                            miniServerManager = miniServerManager,
-                            localMcpServerManager = localMcpServerManager,
-                            webAccessManager = webAccessManager,
-                            skills = skills,
-                            skillStatus = skillStatus,
-                            backupStatus = backupStatus,
-                            themeMode = themeMode,
-                            onThemeModeChange = onThemeModeChange,
-                            dynamicColorEnabled = dynamicColorEnabled,
-                            onDynamicColorChange = onDynamicColorChange,
-                            predictiveBackEnabled = predictiveBackEnabled,
-                            onPredictiveBackChange = onPredictiveBackChange,
-                            languageMode = languageMode,
-                            onLanguageModeChange = onLanguageModeChange,
-                            refreshRateMode = refreshRateMode,
-                            onRefreshRateModeChange = onRefreshRateModeChange,
-                            fontScaleMode = fontScaleMode,
-                            customFontScale = customFontScale,
-                            onFontScaleModeChange = onFontScaleModeChange,
-                            onCustomFontScaleChange = onCustomFontScaleChange,
-                            onImportSkillFile = { skillFileLauncher.launch("*/*") },
-                            onImportSkillRepository = { url ->
-                                skillStatus = context.getString(R.string.skill_downloading)
-                                scope.launch {
-                                    val result = withContext(Dispatchers.IO) { settings.importSkillRepository(url) }
-                                    updateSkillImportStatus(result)
-                                }
-                            },
-                            onImportSkillMarkdown = { text ->
-                                updateSkillImportStatus(settings.importSkillMarkdown("manual_SKILL.md", text))
-                            },
-                            onImportBackup = { mode ->
-                                backupImportMode = mode
-                                backupZipLauncher.launch("application/zip")
-                            },
-                            onBackupStatusChange = ::updateBackupStatus,
-                            updateAvailable = aboutUpdateAvailable,
-                            onUpdateAvailabilityChange = { aboutUpdateAvailable = it },
-                            settingsBackRequest = settingsBackRequest,
-                            externalAccountTarget = externalAccountTarget,
-                            onExternalAccountOpened = { externalAccountTarget = null },
-                            updateDownload = updateDownload,
-                            externalGitHubAccelerationUrl = startupAccelerationUrl,
-                            onExternalGitHubAccelerationClosed = {
-                                selectedPage = startupAccelerationReturnPage
-                                startupAccelerationUrl = null
-                            },
-                            onDetailTitleChange = { settingsDetailTitle = it },
-                            onOpenDrawer = { scope.launch { drawerState.open() } },
-                            onToggleSkill = { id, enabled ->
-                                settings.setSkillEnabled(id, enabled)
-                                skillsRevision++
-                            },
-                            onDeleteSkill = { id ->
-                                settings.deleteSkill(id)
-                                skillsRevision++
-                            },
-                        )
+                    PluginContentOutlet("app.page.${appPages[page].first}", page = true) {
+                        when (page) {
+                            PAGE_CHAT -> ChatScreen(
+                                controller = controller,
+                                settings = settings,
+                                termuxExecutor = termuxExecutor,
+                                keyboardLiftPx = chatKeyboardOffsetPx,
+                            )
+                            PAGE_FILES -> FileManagerScreen(
+                                controller = controller,
+                                settings = settings,
+                                termuxExecutor = termuxExecutor,
+                                onExit = { selectedPage = PAGE_CHAT },
+                            )
+                            PAGE_TERMINAL -> TerminalScreen(
+                                settings = settings,
+                                sessionManager = sshTerminalSessionManager,
+                                localSessionManager = localProotTerminalSessionManager,
+                            )
+                            PAGE_LOG -> LogScreen(auditLogStore)
+                            PAGE_STATS -> UsageStatsScreen(
+                                controller = controller,
+                                showAboutDialog = showStatsAboutDialog,
+                                onDismissAboutDialog = { showStatsAboutDialog = false },
+                            )
+                            PAGE_TASKS -> TaskScreen(settings, downloadTaskManager, scheduledTaskManager)
+                            PAGE_ARCHIVE -> ArchivedConversationsScreen(controller)
+                            PAGE_SETTINGS -> SettingsScreen(
+                                settings = settings,
+                                controller = controller,
+                                workspaceManager = workspaceManager,
+                                termuxExecutor = termuxExecutor,
+                                mcpClientManager = mcpClientManager,
+                                sshExecutor = sshExecutor,
+                                systemCommandExecutor = systemCommandExecutor,
+                                webDavClient = webDavClient,
+                                fileTransferClient = fileTransferClient,
+                                backupManager = backupManager,
+                                miniServerManager = miniServerManager,
+                                localMcpServerManager = localMcpServerManager,
+                                webAccessManager = webAccessManager,
+                                skills = skills,
+                                skillStatus = skillStatus,
+                                backupStatus = backupStatus,
+                                themeMode = themeMode,
+                                onThemeModeChange = onThemeModeChange,
+                                dynamicColorEnabled = dynamicColorEnabled,
+                                onDynamicColorChange = onDynamicColorChange,
+                                predictiveBackEnabled = predictiveBackEnabled,
+                                onPredictiveBackChange = onPredictiveBackChange,
+                                languageMode = languageMode,
+                                onLanguageModeChange = onLanguageModeChange,
+                                refreshRateMode = refreshRateMode,
+                                onRefreshRateModeChange = onRefreshRateModeChange,
+                                fontScaleMode = fontScaleMode,
+                                customFontScale = customFontScale,
+                                onFontScaleModeChange = onFontScaleModeChange,
+                                onCustomFontScaleChange = onCustomFontScaleChange,
+                                onImportSkillFile = { skillFileLauncher.launch("*/*") },
+                                onImportSkillRepository = { url ->
+                                    skillStatus = context.getString(R.string.skill_downloading)
+                                    scope.launch {
+                                        val result = withContext(Dispatchers.IO) { settings.importSkillRepository(url) }
+                                        updateSkillImportStatus(result)
+                                    }
+                                },
+                                onImportSkillMarkdown = { text ->
+                                    updateSkillImportStatus(settings.importSkillMarkdown("manual_SKILL.md", text))
+                                },
+                                onImportBackup = { mode ->
+                                    backupImportMode = mode
+                                    backupZipLauncher.launch("application/zip")
+                                },
+                                onBackupStatusChange = ::updateBackupStatus,
+                                updateAvailable = aboutUpdateAvailable,
+                                onUpdateAvailabilityChange = { aboutUpdateAvailable = it },
+                                settingsBackRequest = settingsBackRequest,
+                                externalAccountTarget = externalAccountTarget,
+                                onExternalAccountOpened = { externalAccountTarget = null },
+                                updateDownload = updateDownload,
+                                externalGitHubAccelerationUrl = startupAccelerationUrl,
+                                onExternalGitHubAccelerationClosed = {
+                                    selectedPage = startupAccelerationReturnPage
+                                    startupAccelerationUrl = null
+                                },
+                                onDetailTitleChange = { settingsDetailTitle = it },
+                                onOpenDrawer = { scope.launch { drawerState.open() } },
+                                onToggleSkill = { id, enabled ->
+                                    settings.setSkillEnabled(id, enabled)
+                                    skillsRevision++
+                                },
+                                onDeleteSkill = { id ->
+                                    settings.deleteSkill(id)
+                                    skillsRevision++
+                                },
+                            )
+                        }
                     }
                 }
                 AnimatedVisibility(

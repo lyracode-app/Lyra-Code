@@ -1,5 +1,7 @@
 package com.yukisoffd.lyracode
 
+import com.yukisoffd.lyracode.plugins.PluginContentOutlet
+
 import com.yukisoffd.lyracode.widgets.WidgetHost
 import android.Manifest
 import android.app.Activity
@@ -744,32 +746,46 @@ internal fun ChatScreen(
                     if (pendingUploads.isNotEmpty()) {
                         PendingUploadStrip(pendingUploads, onRemove = controller::removePendingUpload)
                     }
-                    ChatMessageComposer(
-                        controller = controller,
-                        settings = settings,
-                        value = input,
-                        onValueChange = { input = it },
-                        enabled = composerEditable,
-                        canSend = canSend,
-                        isRunning = isRunning,
-                        stopVisible = runActiveForComposer,
-                        sendWhileRunning = featureEnabled,
-                        sendAction = sendAction,
-                        onOpenMenu = {
-                            attachmentMenuPage = "root"
-                            attachmentMenuOpen = !attachmentMenuOpen
-                        },
-                        onStop = { controller.stopActive() },
-                        onOpenReasoning = {
-                            attachmentMenuPage = "reasoning"
-                            attachmentMenuOpen = true
-                        },
-                        onOpenContextInfo = {
-                            controller.refreshContextWindowUsage()
-                            contextInfoOpen = true
-                        },
-                        onSend = { submit(sendAction) },
-                    )
+                    PluginContentOutlet(
+                        "chat.composer",
+                        hostActions = mapOf(
+                            "send" to { values ->
+                                if (composerEditable) {
+                                    input = values.optString("message", input)
+                                    val sendable = composerHasSendableContent(input, pendingUploads.size, selectedWorkspaceFiles.size)
+                                    submit(composerSendAction(sendable, controller.isActiveConversationBusy(), featureEnabled))
+                                }
+                            },
+                            "stop" to { controller.stopActive() },
+                        ),
+                    ) {
+                        ChatMessageComposer(
+                            controller = controller,
+                            settings = settings,
+                            value = input,
+                            onValueChange = { input = it },
+                            enabled = composerEditable,
+                            canSend = canSend,
+                            isRunning = isRunning,
+                            stopVisible = runActiveForComposer,
+                            sendWhileRunning = featureEnabled,
+                            sendAction = sendAction,
+                            onOpenMenu = {
+                                attachmentMenuPage = "root"
+                                attachmentMenuOpen = !attachmentMenuOpen
+                            },
+                            onStop = { controller.stopActive() },
+                            onOpenReasoning = {
+                                attachmentMenuPage = "reasoning"
+                                attachmentMenuOpen = true
+                            },
+                            onOpenContextInfo = {
+                                controller.refreshContextWindowUsage()
+                                contextInfoOpen = true
+                            },
+                            onSend = { submit(sendAction) },
+                        )
+                    }
                 }
             }
         }

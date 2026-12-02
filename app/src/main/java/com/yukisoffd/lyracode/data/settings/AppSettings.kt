@@ -2616,7 +2616,7 @@ class AppSettings(context: Context) {
             LANGUAGE_ZH_CN -> LANGUAGE_ZH_CN
             LANGUAGE_ZH_TW -> LANGUAGE_ZH_TW
             LANGUAGE_EN -> LANGUAGE_EN
-            else -> LANGUAGE_SYSTEM
+            else -> com.yukisoffd.lyracode.plugins.pluginLanguageTag(value.trim()) ?: LANGUAGE_SYSTEM
         }
 
         fun normalizeFileTransferProtocol(value: String): String = when (value.trim().lowercase()) {

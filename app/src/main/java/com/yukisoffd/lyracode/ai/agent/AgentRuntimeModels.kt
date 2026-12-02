@@ -30,7 +30,35 @@ internal data class StreamingResult(
     val tokensPerSecond: Double = 0.0,
     val deepSeekCacheHitRate: Double? = null,
     val fromCache: Boolean = false,
+    val providerUsage: ModelUsage? = null,
 )
+
+internal data class ModelUsage(
+    val input: Long? = null,
+    val output: Long? = null,
+    val cached: Long? = null,
+) {
+    fun merge(update: ModelUsage) = ModelUsage(update.input ?: input, update.output ?: output, update.cached ?: cached)
+
+    val cacheHitPercent: Double?
+        get() = if (input != null && input > 0 && cached != null) (100.0 * cached / input).coerceIn(0.0, 100.0) else null
+}
+
+internal const val LYRA_USAGE_KEY = "_lyra_usage"
+
+internal fun JSONObject.modelUsage(): ModelUsage {
+    fun count(vararg names: String) = names.firstNotNullOfOrNull { optLong(it, -1).takeIf { value -> value >= 0 } }
+    val input = count("input_tokens", "prompt_tokens", "promptTokenCount")
+    val read = count("cache_read_input_tokens")
+    val created = count("cache_creation_input_tokens")
+    val cached = read ?: count("cached_input_tokens", "prompt_cache_hit_tokens", "cachedContentTokenCount")
+        ?: (optJSONObject("input_tokens_details") ?: optJSONObject("prompt_tokens_details"))
+            ?.optLong("cached_tokens", -1)?.takeIf { it >= 0 }
+    val totalInput = if (input != null && (read != null || created != null)) {
+        input.toDouble().plus(read ?: 0).plus(created ?: 0).toLong()
+    } else input
+    return ModelUsage(totalInput, count("output_tokens", "completion_tokens", "candidatesTokenCount"), cached)
+}
 
 internal class ToolCallBuilder {
     var id: String = ""

@@ -1,6 +1,11 @@
 package com.yukisoffd.lyracode.ai
 
 import android.util.Log
+import com.yukisoffd.lyracode.plugins.PluginExtension
+import com.yukisoffd.lyracode.plugins.CapabilityRegistry
+import com.yukisoffd.lyracode.plugins.ContributionMode
+import com.yukisoffd.lyracode.plugins.WEB_SEARCH_TOOL
+import com.yukisoffd.lyracode.plugins.WEB_READ_TOOL
 import com.yukisoffd.lyracode.data.AppSettings
 import com.yukisoffd.lyracode.data.MediaGenerationKind
 import com.yukisoffd.lyracode.data.McpServerConfig
@@ -20,6 +25,7 @@ internal class AgentToolSchemaFactory(
     private val termuxExecutor: TermuxExecutor,
     private val systemCommandExecutor: SystemCommandExecutor,
     private val prootAvailable: () -> Boolean,
+    private val pluginExtensions: () -> List<PluginExtension> = { emptyList() },
 ) {
     fun toolDefinitions(
         allowSubAgents: Boolean = false,
@@ -514,13 +520,31 @@ internal class AgentToolSchemaFactory(
                     Log.w(AGENT_TAG, "skip_invalid_mcp_schema server=${server.name} tool=${tool.name} error=${it.message}", it)
                 }
         }
+        val extensions = pluginExtensions()
+        val registry = CapabilityRegistry(extensions)
+        extensions.flatMap { it.tools }.forEach { definitions.put(JSONObject().put("type", "function").put("function", it.function)) }
         val disabled = settings.disabledTools()
         val visible = JSONArray().apply {
             for (index in 0 until definitions.length()) {
                 val item = definitions.getJSONObject(index)
                 val name = item.optJSONObject("function")?.optString("name").orEmpty()
+                val replacement = registry.toolOverride(name)
+                if (replacement?.capability?.mode == ContributionMode.Disable) continue
                 if ((name == "manage_app_config" || name !in disabled) && (allowedToolNames == null || name in allowedToolNames)) {
-                    put(item)
+                    if (replacement != null) {
+                        val function = item.getJSONObject("function")
+                        val description = replacement.capability.config.optString("description").ifBlank {
+                            when (name) {
+                                WEB_SEARCH_TOOL -> "Search the web using the query and return candidates."
+                                WEB_READ_TOOL -> "Read the web page at the supplied URL."
+                                else -> function.optString("description")
+                            }
+                        }
+                        val replaced = JSONObject(function.toString()).put("description", "$description Provided by ${replacement.plugin.name}.")
+                        put(JSONObject(item.toString()).put("function", replaced))
+                    } else {
+                        put(item)
+                    }
                 }
             }
         }

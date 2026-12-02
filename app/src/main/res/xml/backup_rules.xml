@@ -13,6 +13,10 @@
     <!-- Debian can be several GB and is managed through its own future export flow. -->
     <exclude domain="file" path="debian-runtime/" />
     <exclude domain="file" path="proot-linux/" />
+    <exclude domain="file" path="plugins/" />
+    <exclude domain="file" path="plugins.xml" />
+    <exclude domain="file" path="plugins.xml.bak" />
+    <exclude domain="file" path="plugins.xml.tmp" />
     <!--
    <include domain="sharedpref" path="."/>
    <exclude domain="sharedpref" path="device.xml"/>

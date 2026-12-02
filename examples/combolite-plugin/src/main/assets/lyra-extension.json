@@ -1,0 +1,58 @@
+{
+  "version": 3,
+  "minHostApi": 3,
+  "allowControlBy": ["com.lyracode.example.controller"],
+  "capabilities": [
+    {
+      "type": "ui.theme",
+      "name": "teal",
+      "value": {
+        "light": { "primary": "#005B54", "background": "#E5F5F1" },
+        "dark": { "primary": "#7ED8C9", "background": "#102522" }
+      }
+    },
+    {
+      "type": "ui.layout", "name": "flat",
+      "value": { "flatCards": true, "cornerRadius": 14, "horizontalPadding": 16, "verticalPadding": 10 }
+    },
+    {
+      "type": "ui.message_usage", "name": "usage",
+      "value": { "input": true, "output": true, "cache": true, "endpoint": true }
+    },
+    {
+      "type": "model.provider", "name": "lyra_demo", "defaultPath": "/reply",
+      "label": { "default": "Lyra Demo Protocol", "zh-CN": "Lyra 演示协议", "zh-TW": "Lyra 示範協定" }
+    },
+    { "type": "web.provider", "name": "offline_browser", "description": "Search or read the offline example content." },
+    { "type": "operation.hook", "name": "model_events", "target": "model.request", "events": ["before", "after"] },
+    { "type": "operation.hook", "name": "tool_events", "target": "agent.tool", "events": ["before", "after"] },
+    { "type": "plugin.service", "name": "power", "apiVersion": 1 },
+    {
+      "type": "agent.tool",
+      "name": "power_status",
+      "description": "Read whether Android power saver is enabled and the device is interactive.",
+      "parameters": { "type": "object", "properties": {}, "required": [] }
+    },
+    {
+      "type": "ui.content", "name": "web_settings", "target": "settings.web_search", "mode": "replace",
+      "content": {
+        "type": "column",
+        "padding": 12,
+        "children": [
+          {
+            "type": "text", "style": "title",
+            "text": { "default": "Offline browser settings", "zh-CN": "离线浏览器设置", "zh-TW": "離線瀏覽器設定" }
+          },
+          {
+            "type": "button", "action": "power",
+            "label": { "default": "Read power state from this plugin", "zh-CN": "读取电源状态", "zh-TW": "讀取電源狀態" }
+          },
+          {
+            "type": "page", "name": "browser",
+            "label": { "default": "Open browser demo page", "zh-CN": "打开浏览器演示页", "zh-TW": "開啟瀏覽器示範頁面" }
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -1694,7 +1694,10 @@ class ConversationStore(private val appContext: Context, inMemory: Boolean = fal
 
     private fun ChatMessage.toOpenAiJson(): JSONObject {
         val raw = rawJson?.takeIf { it.isNotBlank() }?.let { runCatching { JSONObject(it) }.getOrNull() }
-            ?.also { sanitizeAssistantRaw(it) }
+            ?.also {
+                sanitizeAssistantRaw(it)
+                it.remove(com.yukisoffd.lyracode.ai.LYRA_USAGE_KEY)
+            }
         return raw ?: JSONObject()
             .put("role", role)
             .put("content", if (role == "assistant") cleanGeneratedText(content) else content)

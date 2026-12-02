@@ -27,6 +27,7 @@ data class ApiProfile(
     val isChatGptCodex: Boolean get() = chatGptAccountId.startsWith("codex:")
     val chatGptBaseUrl: String get() = if (isChatGptCodex) ChatGptCodexProtocol.BASE else ChatGptProtocol.RESOURCE
     val usesResponsesApi: Boolean get() = !isDeepSeekHarness && (isChatGpt || useResponsesApi)
+    val usesPluginProtocol: Boolean get() = apiFormat.startsWith("plugin_")
     fun modelDisplayName(model: String): String = modelDisplayNames[model]?.takeIf(String::isNotBlank) ?: model
 
     val allApiKeys: List<String>

@@ -1,5 +1,7 @@
 package com.yukisoffd.lyracode
 
+import com.yukisoffd.lyracode.plugins.PluginContentOutlet
+
 import android.content.Context
 import android.os.Build
 import android.provider.Settings
@@ -306,7 +308,8 @@ internal fun SettingsScreen(
                     Modifier
                         .padding(pagePadding)
                         .fillMaxSize(),
-                ) pageContent@{
+                ) {
+                PluginContentOutlet("settings.${target ?: "index"}", page = true) pageContent@{
             if (target in setOf("device_interaction", "device_interaction_control", "floating_page") && !com.yukisoffd.lyracode.interaction.DeviceInteractionAvailability.isSupported()) {
                 Text(context.getString(R.string.device_interaction_status_unsupported), Modifier.padding(18.dp))
                 return@pageContent
@@ -612,6 +615,7 @@ internal fun SettingsScreen(
             SettingsMenuEntry(Icons.Default.Send, context.getString(R.string.menu_composer), context.getString(R.string.menu_composer_desc), "composer"),
         )
         val generalEntries = listOf(
+            SettingsMenuEntry(Icons.Default.Extension, context.getString(R.string.plugins_title), context.getString(R.string.plugins_description), "plugins"),
             SettingsMenuEntry(Icons.Default.Construction, context.getString(R.string.menu_agent_tools), context.getString(R.string.menu_agent_tools_desc), "tools"),
             SettingsMenuEntry(Icons.Default.Storage, context.getString(R.string.menu_storage), context.getString(R.string.menu_storage_desc), "storage"),
             SettingsMenuEntry(Icons.Default.Backup, context.getString(R.string.menu_backup), context.getString(R.string.menu_backup_desc), "backup"),
@@ -664,7 +668,9 @@ internal fun SettingsScreen(
                             KimiMenuRow(entry.icon, entry.title, entry.description,
                                 enabled = entry.target != "device_interaction" || com.yukisoffd.lyracode.interaction.DeviceInteractionAvailability.isSupported(),
                                 onDisabledClick = { showUnsupportedDevice = true }) {
-                                detail = entry.target
+                                if (entry.target == "plugins") {
+                                    context.startActivity(com.yukisoffd.lyracode.plugins.PluginManagerActivity.managementIntent(context))
+                                } else detail = entry.target
                             }
                             if (index != entries.lastIndex) KimiDivider()
                         }
@@ -680,6 +686,7 @@ internal fun SettingsScreen(
                 )
             }
             }
+                }
                 }
             }
         }

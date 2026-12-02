@@ -201,6 +201,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import com.yukisoffd.lyracode.plugins.PluginContentOutlet
+import com.yukisoffd.lyracode.plugins.publishPluginLauncherShortcut
+import com.yukisoffd.lyracode.plugins.PluginExtensions
+import com.yukisoffd.lyracode.plugins.pluginLanguageTag
+import com.yukisoffd.lyracode.plugins.withPluginTranslations
 import java.text.SimpleDateFormat
 import java.io.File
 import java.io.FileOutputStream
@@ -262,6 +267,9 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null) UpdateManifestEasterEggRuntime.beginFreshAppTask()
         enableAndroid17CompatibilityDiagnostics()
         val settings = AppSettings(this)
+        val startupLanguage = settings.languageMode
+        val startupTranslations = PluginExtensions.registry.translations(startupLanguage)
+        publishPluginLauncherShortcut(this)
         val compatibilityPreferences = getSharedPreferences(COMPATIBILITY_PREFERENCES, MODE_PRIVATE)
         AppStrings.initialize(this)
         if (savedInstanceState == null) settings.clearChatInputDrafts()
@@ -319,13 +327,19 @@ class MainActivity : ComponentActivity() {
             val systemDark = isSystemInDarkTheme()
             val systemFontScale = LocalDensity.current.fontScale
             val settingsRevision = chatController.settingsRevision.intValue
-            val customThemeColorEnabled = settings.customThemeColorEnabled
-            val customThemeIsDark = remember(settingsRevision, customThemeColorEnabled, settings.customThemeColor) {
-                if (!customThemeColorEnabled) false else runCatching {
-                    val color = android.graphics.Color.parseColor(settings.customThemeColor)
-                    val luminance = (android.graphics.Color.red(color) * 299 + android.graphics.Color.green(color) * 587 + android.graphics.Color.blue(color) * 114) / 1000
-                    luminance < 128
-                }.getOrDefault(false)
+            if (pluginLanguageTag(startupLanguage) != null) {
+                LaunchedEffect(startupLanguage) {
+                    PluginExtensions.active.collect { catalog ->
+                        if (catalog == null || settings.languageMode != startupLanguage) return@collect
+                        val translations = PluginExtensions.registry.translations(startupLanguage)
+                        if (translations.isEmpty()) {
+                            settings.languageMode = AppSettings.LANGUAGE_EN
+                            recreate()
+                        } else if (translations != startupTranslations) {
+                            recreate()
+                        }
+                    }
+                }
             }
             LaunchedEffect(refreshRateMode) {
                 applyPreferredRefreshRate(refreshRateMode)
@@ -348,13 +362,7 @@ class MainActivity : ComponentActivity() {
                 AppSettings.FONT_SCALE_CUSTOM -> customFontScale
                 else -> systemFontScale
             }.coerceIn(AppSettings.MIN_FONT_SCALE, AppSettings.MAX_FONT_SCALE)
-            val darkMode = if (customThemeColorEnabled) {
-                customThemeIsDark
-            } else when (themeMode) {
-                AppSettings.THEME_LIGHT -> false
-                AppSettings.THEME_DARK -> true
-                else -> systemDark
-            }
+            val darkMode = settings.resolveDarkMode(themeMode, systemDark)
             CompositionLocalProvider(
                 LocalActivityResultRegistryOwner provides this@MainActivity,
                 LocalOnBackPressedDispatcherOwner provides this@MainActivity,
@@ -370,66 +378,68 @@ class MainActivity : ComponentActivity() {
                     val webColors = MaterialTheme.colorScheme
                     androidx.compose.runtime.SideEffect { webAccessManager.updateTheme(darkMode, webColors) }
                     MainActivityWindow(this@MainActivity) {
-                        LyraCodeApp(
-                            settings = settings,
-                            auditLogStore = auditLogStore,
-                            workspaceManager = workspaceManager,
-                            termuxExecutor = termuxExecutor,
-                            mcpClientManager = mcpClientManager,
-                            sshExecutor = sshExecutor,
-                            sshTerminalSessionManager = sshTerminalSessionManager,
-                            localProotTerminalSessionManager = localProotTerminalSessionManager,
-                            systemCommandExecutor = systemCommandExecutor,
-                            webDavClient = webDavClient,
-                            fileTransferClient = fileTransferClient,
-                            backupManager = backupManager,
-                            miniServerManager = miniServerManager,
-                            localMcpServerManager = localMcpServerManager,
-                            webAccessManager = webAccessManager,
-                            downloadTaskManager = downloadTaskManager,
-                            scheduledTaskManager = scheduledTaskManager,
-                            controller = chatController,
-                            themeMode = themeMode,
-                            onThemeModeChange = {
-                                themeMode = it
-                                settings.themeMode = it
-                                settings.darkMode = it == AppSettings.THEME_DARK
-                            },
-                            dynamicColorEnabled = dynamicColorEnabled,
-                            onDynamicColorChange = {
-                                dynamicColorEnabled = it
-                                settings.dynamicColorEnabled = it
-                            },
-                            predictiveBackEnabled = predictiveBackEnabled,
-                            onPredictiveBackChange = {
-                                predictiveBackEnabled = it
-                                settings.predictiveBackEnabled = it
-                            },
-                            languageMode = languageMode,
-                            onLanguageModeChange = {
-                                val normalized = AppSettings.normalizeLanguageMode(it)
-                                if (normalized != languageMode) {
-                                    languageMode = normalized
-                                    settings.languageMode = normalized
-                                    recreate()
-                                }
-                            },
-                            refreshRateMode = refreshRateMode,
-                            onRefreshRateModeChange = {
-                                refreshRateMode = it
-                                settings.refreshRateMode = it
-                            },
-                            fontScaleMode = fontScaleMode,
-                            customFontScale = customFontScale,
-                            onFontScaleModeChange = {
-                                fontScaleMode = it
-                                settings.fontScaleMode = it
-                            },
-                            onCustomFontScaleChange = {
-                                customFontScale = it
-                                settings.customFontScale = it
-                            },
-                        )
+                        PluginContentOutlet("app.shell", page = true) {
+                            LyraCodeApp(
+                                settings = settings,
+                                auditLogStore = auditLogStore,
+                                workspaceManager = workspaceManager,
+                                termuxExecutor = termuxExecutor,
+                                mcpClientManager = mcpClientManager,
+                                sshExecutor = sshExecutor,
+                                sshTerminalSessionManager = sshTerminalSessionManager,
+                                localProotTerminalSessionManager = localProotTerminalSessionManager,
+                                systemCommandExecutor = systemCommandExecutor,
+                                webDavClient = webDavClient,
+                                fileTransferClient = fileTransferClient,
+                                backupManager = backupManager,
+                                miniServerManager = miniServerManager,
+                                localMcpServerManager = localMcpServerManager,
+                                webAccessManager = webAccessManager,
+                                downloadTaskManager = downloadTaskManager,
+                                scheduledTaskManager = scheduledTaskManager,
+                                controller = chatController,
+                                themeMode = themeMode,
+                                onThemeModeChange = {
+                                    themeMode = it
+                                    settings.themeMode = it
+                                    settings.darkMode = it == AppSettings.THEME_DARK
+                                },
+                                dynamicColorEnabled = dynamicColorEnabled,
+                                onDynamicColorChange = {
+                                    dynamicColorEnabled = it
+                                    settings.dynamicColorEnabled = it
+                                },
+                                predictiveBackEnabled = predictiveBackEnabled,
+                                onPredictiveBackChange = {
+                                    predictiveBackEnabled = it
+                                    settings.predictiveBackEnabled = it
+                                },
+                                languageMode = languageMode,
+                                onLanguageModeChange = {
+                                    val normalized = AppSettings.normalizeLanguageMode(it)
+                                    if (normalized != languageMode) {
+                                        languageMode = normalized
+                                        settings.languageMode = normalized
+                                        recreate()
+                                    }
+                                },
+                                refreshRateMode = refreshRateMode,
+                                onRefreshRateModeChange = {
+                                    refreshRateMode = it
+                                    settings.refreshRateMode = it
+                                },
+                                fontScaleMode = fontScaleMode,
+                                customFontScale = customFontScale,
+                                onFontScaleModeChange = {
+                                    fontScaleMode = it
+                                    settings.fontScaleMode = it
+                                },
+                                onCustomFontScaleChange = {
+                                    customFontScale = it
+                                    settings.customFontScale = it
+                                },
+                            )
+                        }
                         if (showLocalNetworkPermissionRationale) {
                             AlertDialog(
                                 onDismissRequest = {
@@ -537,11 +547,11 @@ internal fun Context.localizedContext(languageMode: String): Context {
         AppSettings.LANGUAGE_ZH_CN -> Locale.SIMPLIFIED_CHINESE
         AppSettings.LANGUAGE_ZH_TW -> Locale.TRADITIONAL_CHINESE
         AppSettings.LANGUAGE_EN -> Locale.ENGLISH
-        else -> null
+        else -> pluginLanguageTag(languageMode.trim())?.let(Locale::forLanguageTag)
     } ?: return this
     val configuration = Configuration(resources.configuration)
     configuration.setLocales(LocaleList(locale))
-    return createConfigurationContext(configuration)
+    return createConfigurationContext(configuration).withPluginTranslations()
 }
 
 

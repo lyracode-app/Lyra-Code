@@ -250,6 +250,7 @@ val verifyBundledProotRuntime by tasks.registering {
 tasks.named("preBuild").configure { dependsOn(verifyBundledProotRuntime) }
 
 dependencies {
+    implementation(project(":combolite"))
     implementation(project(":lyra_x11"))
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.browser)

@@ -61,6 +61,17 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.LyraCode"
         tools:targetApi="31">
+        <activity android:name=".plugins.PluginManagerActivity" android:exported="false"
+            android:process=":plugins" android:launchMode="singleTop" />
+        <activity android:name=".plugins.PluginSurfaceActivity" android:exported="false"
+            android:process=":plugins" />
+        <activity android:name=".plugins.PluginAuthorizationActivity" android:exported="false"
+            android:process=":plugins" />
+        <activity android:name="com.combo.core.component.activity.BaseHostActivity"
+            android:exported="false" android:process=":plugins" />
+        <provider android:name=".plugins.PluginExtensionProvider"
+            android:authorities="${applicationId}.plugin-extensions"
+            android:exported="false" android:process=":plugins" />
         <service android:name=".webaccess.WebAccessForegroundService" android:exported="false"
             android:foregroundServiceType="specialUse" android:stopWithTask="true">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"

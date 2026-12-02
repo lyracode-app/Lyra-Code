@@ -89,6 +89,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Shapes
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
@@ -209,9 +210,25 @@ import kotlin.math.min
 import kotlin.math.max
 import kotlin.math.abs
 import android.graphics.Canvas as AndroidCanvas
+import androidx.compose.ui.graphics.luminance
+import com.yukisoffd.lyracode.plugins.LocalPluginExtensions
+import androidx.compose.ui.unit.Dp
 
 internal val LocalCodeFontFamily = staticCompositionLocalOf<FontFamily> { FontFamily.Monospace }
 internal val LocalDarkTheme = staticCompositionLocalOf { false }
+
+internal fun AppSettings.resolveDarkMode(mode: String, systemDark: Boolean): Boolean {
+    if (customThemeColorEnabled) {
+        val color = runCatching { android.graphics.Color.parseColor(customThemeColor) }.getOrNull() ?: return false
+        return (android.graphics.Color.red(color) * 299 + android.graphics.Color.green(color) * 587 +
+            android.graphics.Color.blue(color) * 114) / 1000 < 128
+    }
+    return when (mode) {
+        AppSettings.THEME_LIGHT -> false
+        AppSettings.THEME_DARK -> true
+        else -> systemDark
+    }
+}
 
 @Composable
 internal fun LyraCodeTheme(
@@ -222,6 +239,16 @@ internal fun LyraCodeTheme(
     settingsRevision: Int,
     dynamicColorRevision: Int,
     content: @Composable () -> Unit,
+) {
+    com.yukisoffd.lyracode.plugins.WithPluginExtensions {
+        LyraThemeContent(darkMode, dynamicColor, fontScale, settings, settingsRevision, dynamicColorRevision, content)
+    }
+}
+
+@Composable
+private fun LyraThemeContent(
+    darkMode: Boolean, dynamicColor: Boolean, fontScale: Float, settings: AppSettings,
+    settingsRevision: Int, dynamicColorRevision: Int, content: @Composable () -> Unit,
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
@@ -235,7 +262,13 @@ internal fun LyraCodeTheme(
             runCatching { FontFamily(Typeface.createFromFile(path)) }.getOrNull()
         } ?: FontFamily.Monospace
     }
-    val customBackground = remember(settingsRevision, settings.customThemeColorEnabled, settings.customThemeColor) {
+    val extensions = LocalPluginExtensions.current
+    val layout = extensions.firstNotNullOfOrNull { it.layout }
+    val palette = extensions.firstNotNullOfOrNull {
+        it.theme?.optJSONObject(if (darkMode) "dark" else "light")
+    }
+    val pluginBackground = palette.pluginColor("background")
+    val customBackground = pluginBackground ?: remember(settingsRevision, settings.customThemeColorEnabled, settings.customThemeColor) {
         if (settings.customThemeColorEnabled) {
             runCatching { Color(android.graphics.Color.parseColor(settings.customThemeColor)) }.getOrNull()
         } else null
@@ -279,7 +312,7 @@ internal fun LyraCodeTheme(
         outlineVariant = customBackground?.let { lerp(it, Color.Black, 0.25f) } ?: KimiLine,
     )
     val baseScheme = if (darkMode) dark else light
-    val colorScheme = if (dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+    val systemScheme = if (dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
         val dynamicScheme = remember(dynamicColorRevision, darkMode, context) {
             if (darkMode) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
         }
@@ -308,6 +341,26 @@ internal fun LyraCodeTheme(
     } else {
         baseScheme
     }
+    val accent = palette.pluginColor("primary")
+    val accented = if (accent == null) systemScheme else systemScheme.copy(
+        primary = accent, onPrimary = pluginForeground(accent),
+        primaryContainer = lerp(systemScheme.surface, accent, 0.24f),
+        onPrimaryContainer = pluginForeground(lerp(systemScheme.surface, accent, 0.24f)),
+        secondary = accent, onSecondary = pluginForeground(accent), surfaceTint = accent,
+    )
+    val surface = palette.pluginColor("surface")
+    val variant = palette.pluginColor("surfaceVariant")
+    val colorScheme = accented.copy(
+        surface = surface ?: accented.surface,
+        onSurface = surface?.let(::pluginForeground) ?: accented.onSurface,
+        surfaceVariant = variant ?: accented.surfaceVariant,
+        onSurfaceVariant = variant?.let(::pluginForeground) ?: accented.onSurfaceVariant,
+        outline = palette.pluginColor("outline") ?: accented.outline,
+    )
+    val shapes = layout.pluginDp("cornerRadius", 48)?.let { radius ->
+        val shape = RoundedCornerShape(radius)
+        Shapes(extraSmall = shape, small = shape, medium = shape, large = shape, extraLarge = shape)
+    } ?: Shapes()
     val defaults = Typography()
     val typography = defaults.copy(
         displayLarge = defaults.displayLarge.copy(fontFamily = textFontFamily),
@@ -336,9 +389,17 @@ internal fun LyraCodeTheme(
         LocalDarkTheme provides darkMode,
         LocalUriHandler provides uriHandler,
     ) {
-        MaterialTheme(colorScheme = colorScheme, typography = typography, content = content)
+        MaterialTheme(colorScheme = colorScheme, typography = typography, shapes = shapes, content = content)
     }
 }
+private fun org.json.JSONObject?.pluginColor(key: String): Color? {
+    val hex = this?.optString(key) ?: return null
+    if (hex.length != 7 || !hex.startsWith('#')) return null
+    return hex.drop(1).toIntOrNull(16)?.let { Color(it or 0xFF000000.toInt()) }
+}
+
+private fun pluginForeground(color: Color): Color = if (color.luminance() > 0.179f) Color.Black else Color.White
+
 internal val KimiBg = Color(0xFF0B0B0B)
 internal val KimiCard = Color(0xFF202020)
 internal val KimiCardAlt = Color(0xFF2A2A2A)
@@ -350,26 +411,34 @@ internal val KimiBlue = Color(0xFF70A4FF)
 internal val KimiCardShape = RoundedCornerShape(26.dp)
 internal val KimiPillShape = RoundedCornerShape(999.dp)
 
+internal fun org.json.JSONObject?.pluginDp(key: String, max: Int): Dp? =
+    this?.optInt(key, -1)?.takeIf { it in 0..max }?.dp
+
 @Composable
 internal fun KimiCardBox(
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    val layout = LocalPluginExtensions.current.firstNotNullOfOrNull { it.layout }
+    val flat = layout?.optBoolean("flatCards") == true
+    val radius = layout.pluginDp("cornerRadius", 48)
     Card(
         modifier = modifier.fillMaxWidth(),
-        shape = KimiCardShape,
+        shape = radius?.let { RoundedCornerShape(it) } ?: KimiCardShape,
         colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.32f),
+            containerColor = if (flat) Color.Transparent else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.32f),
+            contentColor = MaterialTheme.colorScheme.onSurface,
         ),
-        border = BorderStroke(
+        border = if (flat) null else BorderStroke(
             1.dp,
             MaterialTheme.colorScheme.outline.copy(alpha = 0.14f),
         ),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
     ) {
         Column(
-            Modifier.padding(horizontal = 18.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            Modifier.padding(horizontal = layout.pluginDp("horizontalPadding", 48) ?: 18.dp,
+                vertical = layout.pluginDp("verticalPadding", 48) ?: 14.dp),
+            verticalArrangement = Arrangement.spacedBy(layout.pluginDp("itemSpacing", 32) ?: 8.dp),
             content = content,
         )
     }

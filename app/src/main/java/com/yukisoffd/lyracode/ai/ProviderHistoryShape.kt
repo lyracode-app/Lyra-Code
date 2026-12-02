@@ -71,6 +71,7 @@ internal fun ChatMessage.toPromptJson(
         ?.also {
             sanitizeAssistantRaw(it)
             it.remove(GEMINI_REPLAY_PARTS_KEY)
+            it.remove(LYRA_USAGE_KEY)
         }
     if (raw == null && role == "user" && hasUploadedAttachments(content)) {
         return renderAttachments(content, id, routeVisualAttachments)

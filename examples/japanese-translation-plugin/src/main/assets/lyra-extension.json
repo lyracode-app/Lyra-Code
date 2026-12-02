@@ -1,0 +1,13 @@
+{
+  "version": 3,
+  "minHostApi": 3,
+  "capabilities": [
+    {
+      "type": "ui.translation",
+      "name": "japanese",
+      "locale": "ja",
+      "label": "日本語",
+      "strings": "ja.json"
+    }
+  ]
+}

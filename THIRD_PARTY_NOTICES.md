@@ -8,6 +8,7 @@ This document summarizes the main third-party components used by Lyra Code. It i
 | --- | --- | --- |
 | Android Gradle Plugin | Apache License 2.0 | Build tool. |
 | Kotlin / Kotlin Gradle tooling | Apache License 2.0 | Language and build tooling. |
+| ComboLite | Apache License 2.0 | Android plugin runtime by 贵州君城网络科技有限公司. Built from the pinned [LyraCode fork](https://github.com/lyracode-app/ComboLite). License in `third_party/ComboLite/LICENSE`. |
 | AndroidX Core KTX | Apache License 2.0 | Runtime Android support library. |
 | AndroidX Activity Compose | Apache License 2.0 | Compose Activity integration. |
 | Jetpack Compose UI / Material 3 / Icons Extended | Apache License 2.0 | UI framework and icons. |
