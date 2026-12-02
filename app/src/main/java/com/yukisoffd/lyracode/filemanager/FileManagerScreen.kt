@@ -411,6 +411,7 @@ internal fun FileManagerScreen(
                         settings = settings,
                         termuxExecutor = termuxExecutor,
                         fileOperations = fileOperations,
+                        previewRoots = prootLinuxState.instances.map { it.rootfsDir },
                         onClose = { openFile = null },
                     )
                 }
@@ -549,7 +550,7 @@ private fun DualPaneFileManager(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val openPreview = rememberFilePreviewOpener()
+    val openPreview = rememberFilePreviewOpener(prootInstances.map { it.rootfsDir })
     val root = LocalFileOperations.storageRoot.absolutePath
     val privateRoot = prootInstances.firstOrNull()?.rootfsDir ?: prootInstancesDirectory
     val initialPath = if (sharedStorageGranted) root else privateRoot.absolutePath
@@ -807,7 +808,7 @@ private fun DualPaneFileManager(
             },
             onPreview = {
                 action = null
-                openPreview(previewLanguageFor(selected.file)) {
+                openPreview(selected.file, previewLanguageFor(selected.file)) {
                     val readable = fileOperations.prepareReadableCopy(selected.file).getOrThrow()
                     try {
                         readable.inputStream().readPreviewHtml()
@@ -1874,11 +1875,12 @@ private fun FileEditorScreen(
     settings: AppSettings,
     termuxExecutor: TermuxExecutor,
     fileOperations: PrivilegedFileOperations,
+    previewRoots: List<File>,
     onClose: () -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val openPreview = rememberFilePreviewOpener()
+    val openPreview = rememberFilePreviewOpener(previewRoots)
     val languages = remember { EditorLanguages(context.assets) }
     var syntax by rememberSaveable(file.absolutePath) { mutableStateOf(languages.forFile(file)?.id) }
     var syntaxDialog by remember { mutableStateOf(false) }
@@ -2151,7 +2153,7 @@ private fun FileEditorScreen(
                 if (syntax in setOf("html", "svg", "markdown", "latex")) {
                     IconButton(onClick = {
                         val snapshot = handle.text()
-                        openPreview(syntax.orEmpty()) { snapshot }
+                        openPreview(file, syntax.orEmpty()) { snapshot }
                     }) {
                         Icon(Icons.Default.OpenInBrowser, contentDescription = context.getString(R.string.ui_preview))
                     }
@@ -2648,7 +2650,7 @@ private fun hasFileManagerPermission(context: Context): Boolean = runCatching {
     }
 }.getOrDefault(false)
 
-private fun openExternalFile(context: Context, file: File) {
+internal fun openExternalFile(context: Context, file: File) {
     runCatching {
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
         val extension = file.extension.lowercase()
