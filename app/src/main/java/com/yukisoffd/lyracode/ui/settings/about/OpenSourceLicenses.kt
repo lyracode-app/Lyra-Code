@@ -90,6 +90,8 @@ private val applicationNotices = listOf(
     apache("Kotlin", R.string.ui_main_development_language_and_compiler,
         "https://github.com/JetBrains/kotlin/blob/v2.2.21/license/LICENSE.txt", APACHE_LICENSE_ASSET),
     apache("AndroidX Core KTX", R.string.ui_android_kotlin_extensions_and_compatibility_layer),
+    apache("ComboLite", R.string.plugins_description,
+        "https://github.com/lyracode-app/ComboLite/blob/master/LICENSE", APACHE_LICENSE_ASSET),
     apache("AndroidX Activity Compose", R.string.ui_compose_activity_integration),
     apache("AndroidX Browser", R.string.license_browser_note),
     apache("Jetpack Compose UI", R.string.ui_declarative_ui_framework),

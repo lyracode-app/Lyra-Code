@@ -280,7 +280,10 @@ internal fun AgentToolSettings(settings: AppSettings, termuxExecutor: TermuxExec
     var disabled by remember(externalRevision) { mutableStateOf(settings.disabledTools()) }
     var query by rememberSaveable { mutableStateOf("") }
     var showReachabilityPage by rememberSaveable { mutableStateOf(false) }
-    val localTools = agentToolCatalog().filter {
+    val pluginTools = com.yukisoffd.lyracode.plugins.LocalPluginExtensions.current.flatMap { plugin ->
+        plugin.tools.map { tool -> AgentToolInfo(tool.name, "${plugin.name} · ${tool.key}", tool.function.getString("description")) }
+    }
+    val localTools = (agentToolCatalog() + pluginTools).filter {
         it.name != "proot_command" || prootState.instances.any { instance -> instance.enabled }
     }
     val mcpTools = remember(disabled, externalRevision) { settings.enabledMcpTools() }

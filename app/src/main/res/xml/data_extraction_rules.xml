@@ -11,6 +11,10 @@
         <exclude domain="sharedpref" path="first_use_consent.xml" />
         <exclude domain="file" path="debian-runtime/" />
         <exclude domain="file" path="proot-linux/" />
+        <exclude domain="file" path="plugins/" />
+        <exclude domain="file" path="plugins.xml" />
+        <exclude domain="file" path="plugins.xml.bak" />
+        <exclude domain="file" path="plugins.xml.tmp" />
         <!-- TODO: Use <include> and <exclude> to control what is backed up.
         <include .../>
         <exclude .../>
@@ -23,6 +27,10 @@
         <exclude domain="sharedpref" path="first_use_consent.xml" />
         <exclude domain="file" path="debian-runtime/" />
         <exclude domain="file" path="proot-linux/" />
+        <exclude domain="file" path="plugins/" />
+        <exclude domain="file" path="plugins.xml" />
+        <exclude domain="file" path="plugins.xml.bak" />
+        <exclude domain="file" path="plugins.xml.tmp" />
     </device-transfer>
     <!--
     <device-transfer>

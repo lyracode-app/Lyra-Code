@@ -1,5 +1,10 @@
 package com.yukisoffd.lyracode
 
+import com.yukisoffd.lyracode.ai.LYRA_USAGE_KEY
+import com.yukisoffd.lyracode.plugins.LocalPluginExtensions
+import com.yukisoffd.lyracode.plugins.PluginContentOutlet
+import com.yukisoffd.lyracode.pluginDp
+
 import com.yukisoffd.lyracode.widgets.WidgetHost
 import com.yukisoffd.lyracode.widgets.WidgetAnswer
 import android.provider.Settings
@@ -918,6 +923,17 @@ internal fun MessageCard(
     onCreateBranch: ((Long) -> Unit)? = null,
     widgetHost: WidgetHost? = null,
 ) {
+    val extensions = LocalPluginExtensions.current
+    val layout = extensions.firstNotNullOfOrNull { it.layout }
+    val flat = layout?.optBoolean("flatCards") == true
+    val radius = layout.pluginDp("cornerRadius", 48)
+    val usageConfigs = if (message.role == "assistant") extensions.mapNotNull { it.usage } else emptyList()
+    val usage = if (usageConfigs.isNotEmpty()) remember(message.rawJson) {
+        message.rawJson?.let { runCatching { org.json.JSONObject(it).optJSONObject(LYRA_USAGE_KEY) }.getOrNull() }
+    } else null
+    val usageConfig = usage?.let { data ->
+        usageConfigs.firstOrNull { config -> data.optString("endpoint").startsWith(config.optString("endpointPrefix")) }
+    }
     val visibleContent = displayMessageContent(message)
     val mediaPreviews = remember(message.content) { uploadedMediaPreviews(message.content) }
     val filePreviews = remember(message.content) { uploadedFilePreviews(message.content) }
@@ -928,7 +944,7 @@ internal fun MessageCard(
         else -> Color.Transparent
     }
     val contentColor = when (message.role) {
-        "user" -> MaterialTheme.colorScheme.onPrimaryContainer
+        "user" -> if (flat) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onPrimaryContainer
         else -> MaterialTheme.colorScheme.onSurface
     }
     val clipboard = LocalClipboardManager.current
@@ -973,195 +989,216 @@ internal fun MessageCard(
             },
         )
     }
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = if (isUser) Arrangement.End else Arrangement.Start) {
-        Column(
-            horizontalAlignment = if (isUser) Alignment.End else Alignment.Start,
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            if (isUser && workspaceReferences.isNotEmpty()) {
-                WorkspaceReferenceCardColumn(workspaceReferences)
-            }
-            if (isUser && mediaPreviews.isNotEmpty()) {
-                UploadedMediaGrid(mediaPreviews)
-            }
-            if (isUser && filePreviews.isNotEmpty()) {
-                UploadedFileCardColumn(filePreviews)
-            }
-            if (shouldRenderBubble) {
-                Box {
-                    val cardModifier = if (isUser) {
-                        Modifier
-                            .widthIn(max = 320.dp)
-                            .combinedClickable(
-                                onClick = { focusManager.clearFocus() },
-                                onLongClick = {
-                                    editText = message.content
-                                    menuExpanded = true
-                                },
-                            )
-                    } else {
-                        Modifier.fillMaxWidth()
-                    }
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = container),
-                        shape = if (isUser) RoundedCornerShape(22.dp) else RoundedCornerShape(18.dp),
-                        border = if (message.role == "assistant" || isMedia) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.14f)),
-                        modifier = cardModifier,
-                    ) {
-                        val compactToolResult = inProcessRecord && message.role == "tool"
-                        Column(
-                            Modifier.padding(
-                                horizontal = when {
-                                    isUser -> 16.dp
-                                    compactToolResult -> 2.dp
-                                    else -> 6.dp
-                                },
-                                vertical = when {
-                                    isUser -> 9.dp
-                                    compactToolResult -> 2.dp
-                                    else -> 6.dp
-                                },
-                            ),
-                            verticalArrangement = Arrangement.spacedBy(
-                                when {
-                                    compactToolResult -> 2.dp
-                                    isUser || message.role == "assistant" -> 4.dp
-                                    else -> 8.dp
-                                },
-                            ),
+    PluginContentOutlet(
+        "message.${message.role}",
+        data = { org.json.JSONObject().put("id", message.id).put("role", message.role).put("text", visibleContent.take(4096)) },
+    ) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = if (isUser) Arrangement.End else Arrangement.Start) {
+            Column(
+                horizontalAlignment = if (isUser) Alignment.End else Alignment.Start,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (isUser && workspaceReferences.isNotEmpty()) {
+                    WorkspaceReferenceCardColumn(workspaceReferences)
+                }
+                if (isUser && mediaPreviews.isNotEmpty()) {
+                    UploadedMediaGrid(mediaPreviews)
+                }
+                if (isUser && filePreviews.isNotEmpty()) {
+                    UploadedFileCardColumn(filePreviews)
+                }
+                if (shouldRenderBubble) {
+                    Box {
+                        val cardModifier = if (isUser) {
+                            Modifier
+                                .widthIn(max = 320.dp)
+                                .combinedClickable(
+                                    onClick = { focusManager.clearFocus() },
+                                    onLongClick = {
+                                        editText = message.content
+                                        menuExpanded = true
+                                    },
+                                )
+                        } else {
+                            Modifier.fillMaxWidth()
+                        }
+                        Card(
+                            colors = CardDefaults.cardColors(containerColor = if (flat) Color.Transparent else container),
+                            shape = RoundedCornerShape(radius ?: if (isUser) 22.dp else 18.dp),
+                            border = if (flat || message.role == "assistant" || isMedia) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.14f)),
+                            modifier = cardModifier,
                         ) {
-                            if (!isUser && !isMedia && message.role != "assistant" && !compactToolResult) {
-                                Text(uiText(R.string.stats_tool_results), color = KimiMuted, style = MaterialTheme.typography.labelMedium)
-                            }
-                            if (message.thinking.isNotBlank()) {
-                                CollapsedStatusLine(
-                                    text = if (showThinking) uiText(R.string.thinking_details_expanded) else if (isStreaming) "thinking..." else uiText(R.string.label_thinking_done),
-                                    expanded = showThinking,
-                                    onClick = { showThinking = !showThinking },
-                                )
-                                AnimatedVisibility(showThinking) {
-                                    SelectionContainer {
-                                        StreamingThinkingContent(
-                                            content = message.thinking,
-                                            isStreaming = isStreaming,
-                                            mode = streamingAnimationMode,
-                                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                                            color = contentColor,
-                                        )
-                                    }
+                            val compactToolResult = inProcessRecord && message.role == "tool"
+                            Column(
+                                Modifier.padding(
+                                    horizontal = when {
+                                        isUser -> 16.dp
+                                        compactToolResult -> 2.dp
+                                        else -> 6.dp
+                                    },
+                                    vertical = when {
+                                        isUser -> 9.dp
+                                        compactToolResult -> 2.dp
+                                        else -> 6.dp
+                                    },
+                                ),
+                                verticalArrangement = Arrangement.spacedBy(
+                                    when {
+                                        compactToolResult -> 2.dp
+                                        isUser || message.role == "assistant" -> 4.dp
+                                        else -> 8.dp
+                                    },
+                                ),
+                            ) {
+                                if (!isUser && !isMedia && message.role != "assistant" && !compactToolResult) {
+                                    Text(uiText(R.string.stats_tool_results), color = KimiMuted, style = MaterialTheme.typography.labelMedium)
                                 }
-                            }
-                            if (message.role == "tool") {
-                                ToolResultContent(
-                                    content = message.content,
-                                    toolName = message.toolName,
-                                    toolInput = message.toolInput,
-                                    expanded = showToolResult,
-                                    onToggle = { showToolResult = !showToolResult },
-                                    compact = compactToolResult,
-                                    inlineDetails = inlineToolDetails,
-                                )
-                            } else {
-                                if (visibleContent.isNotBlank()) {
-                                    if (isUser) {
-                                        Text(visibleContent, color = contentColor, style = MaterialTheme.typography.bodyLarge)
-                                    } else {
+                                if (message.thinking.isNotBlank()) {
+                                    CollapsedStatusLine(
+                                        text = if (showThinking) uiText(R.string.thinking_details_expanded) else if (isStreaming) "thinking..." else uiText(R.string.label_thinking_done),
+                                        expanded = showThinking,
+                                        onClick = { showThinking = !showThinking },
+                                    )
+                                    AnimatedVisibility(showThinking) {
                                         SelectionContainer {
-                                            if (widgetHost != null && message.role == "assistant" && !inProcessRecord) {
-                                                WidgetAnswer(widgetHost, message.id) {
-                                                    StreamingAssistantContent(visibleContent, isStreaming, streamingAnimationMode)
-                                                }
-                                            } else StreamingAssistantContent(visibleContent, isStreaming, streamingAnimationMode)
+                                            StreamingThinkingContent(
+                                                content = message.thinking,
+                                                isStreaming = isStreaming,
+                                                mode = streamingAnimationMode,
+                                                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                                                color = contentColor,
+                                            )
                                         }
                                     }
-                                    if (message.role == "assistant" && !inProcessRecord) {
-                                        Row(
-                                            Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                        ) {
-                                            formatTokensPerSecond(message.tokensPerSecond)
-                                                .takeIf { it.isNotBlank() }
-                                                ?.let { speed ->
+                                }
+                                if (message.role == "tool") {
+                                    ToolResultContent(
+                                        content = message.content,
+                                        toolName = message.toolName,
+                                        toolInput = message.toolInput,
+                                        expanded = showToolResult,
+                                        onToggle = { showToolResult = !showToolResult },
+                                        compact = compactToolResult,
+                                        inlineDetails = inlineToolDetails,
+                                    )
+                                } else {
+                                    if (visibleContent.isNotBlank()) {
+                                        if (isUser) {
+                                            Text(visibleContent, color = contentColor, style = MaterialTheme.typography.bodyLarge)
+                                        } else {
+                                            SelectionContainer {
+                                                if (widgetHost != null && message.role == "assistant" && !inProcessRecord) {
+                                                    WidgetAnswer(widgetHost, message.id) {
+                                                        StreamingAssistantContent(visibleContent, isStreaming, streamingAnimationMode)
+                                                    }
+                                                } else StreamingAssistantContent(visibleContent, isStreaming, streamingAnimationMode)
+                                            }
+                                        }
+                                        if (message.role == "assistant" && !inProcessRecord) {
+                                            if (usage != null && usageConfig != null && !isStreaming) {
+                                                val details = buildList {
+                                                    if (usageConfig.optBoolean("input", true)) add(uiText(R.string.plugins_usage_input, usage.getLong("inputTokens")) +
+                                                        if (usage.optBoolean("inputEstimated")) " " + uiText(R.string.plugins_usage_estimate) else "")
+                                                    if (usageConfig.optBoolean("output", true)) add(uiText(R.string.plugins_usage_output, usage.getLong("outputTokens")) +
+                                                        if (usage.optBoolean("outputEstimated")) " " + uiText(R.string.plugins_usage_estimate) else "")
+                                                    if (usageConfig.optBoolean("cache", true)) {
+                                                        usage.optDouble("cacheHitPercent").takeIf { it.isFinite() }?.let {
+                                                            add(uiText(R.string.plugins_usage_cache, it))
+                                                        }
+                                                    }
+                                                    if (usageConfig.optBoolean("endpoint")) usage.optString("endpoint").takeIf { it.isNotBlank() }?.let(::add)
+                                                }
+                                                if (details.isNotEmpty()) Text(details.joinToString(" · "),
+                                                    style = MaterialTheme.typography.labelSmall, color = KimiMuted)
+                                            }
+                                            Row(
+                                                Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                formatTokensPerSecond(message.tokensPerSecond)
+                                                    .takeIf { it.isNotBlank() }
+                                                    ?.let { speed ->
+                                                        Text(
+                                                            speed,
+                                                            color = KimiMuted,
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                        )
+                                                    }
+                                                message.deepSeekCacheHitRate?.let { rate ->
                                                     Text(
-                                                        speed,
+                                                        uiText(R.string.deepseek_cache_hit_rate, rate.coerceIn(0.0, 100.0)),
                                                         color = KimiMuted,
                                                         style = MaterialTheme.typography.labelSmall,
                                                     )
                                                 }
-                                            message.deepSeekCacheHitRate?.let { rate ->
-                                                Text(
-                                                    uiText(R.string.deepseek_cache_hit_rate, rate.coerceIn(0.0, 100.0)),
-                                                    color = KimiMuted,
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                )
-                                            }
-                                            Spacer(Modifier.weight(1f))
-                                            if (!isStreaming) {
-                                                Box {
-                                                    IconButton(
-                                                        onClick = { menuExpanded = true },
-                                                        modifier = Modifier.size(32.dp),
-                                                    ) {
-                                                        Icon(
-                                                            Icons.Default.MoreVert,
-                                                            contentDescription = uiText(R.string.action_more),
-                                                            tint = MaterialTheme.colorScheme.primary,
-                                                            modifier = Modifier.size(18.dp),
+                                                Spacer(Modifier.weight(1f))
+                                                if (!isStreaming) {
+                                                    Box {
+                                                        IconButton(
+                                                            onClick = { menuExpanded = true },
+                                                            modifier = Modifier.size(32.dp),
+                                                        ) {
+                                                            Icon(
+                                                                Icons.Default.MoreVert,
+                                                                contentDescription = uiText(R.string.action_more),
+                                                                tint = MaterialTheme.colorScheme.primary,
+                                                                modifier = Modifier.size(18.dp),
+                                                            )
+                                                        }
+                                                        MessageActionsDropdown(
+                                                            expanded = menuExpanded,
+                                                            onDismiss = { menuExpanded = false },
+                                                            onCopy = {
+                                                                clipboard.setText(AnnotatedString(message.content))
+                                                                menuExpanded = false
+                                                            },
+                                                            onCreateBranch = onCreateBranch?.let { createBranch ->
+                                                                {
+                                                                    menuExpanded = false
+                                                                    createBranch(message.id)
+                                                                }
+                                                            },
                                                         )
                                                     }
-                                                    MessageActionsDropdown(
-                                                        expanded = menuExpanded,
-                                                        onDismiss = { menuExpanded = false },
-                                                        onCopy = {
-                                                            clipboard.setText(AnnotatedString(message.content))
-                                                            menuExpanded = false
-                                                        },
-                                                        onCreateBranch = onCreateBranch?.let { createBranch ->
-                                                            {
-                                                                menuExpanded = false
-                                                                createBranch(message.id)
-                                                            }
-                                                        },
-                                                    )
                                                 }
                                             }
                                         }
+                                    } else if (message.role == "assistant" && !inProcessRecord) {
+                                        Text(uiText(R.string.ui_composing_response), color = KimiMuted, style = MaterialTheme.typography.bodySmall)
                                     }
-                                } else if (message.role == "assistant" && !inProcessRecord) {
-                                    Text(uiText(R.string.ui_composing_response), color = KimiMuted, style = MaterialTheme.typography.bodySmall)
                                 }
                             }
                         }
-                    }
-                    if (isUser && !inProcessRecord) {
-                        MessageActionsDropdown(
-                            expanded = menuExpanded,
-                            onDismiss = { menuExpanded = false },
-                            onCopy = {
-                                clipboard.setText(AnnotatedString(message.content))
-                                menuExpanded = false
-                            },
-                            onCreateBranch = onCreateBranch?.let { createBranch ->
-                                {
+                        if (isUser && !inProcessRecord) {
+                            MessageActionsDropdown(
+                                expanded = menuExpanded,
+                                onDismiss = { menuExpanded = false },
+                                onCopy = {
+                                    clipboard.setText(AnnotatedString(message.content))
                                     menuExpanded = false
-                                    createBranch(message.id)
-                                }
-                            },
-                            onEditAndRegenerate = onEditAndRegenerate?.let {
-                                {
-                                    editText = message.content
-                                    menuExpanded = false
-                                    editDialogOpen = true
-                                }
-                            },
-                            onRegenerate = onEditAndRegenerate?.let { regenerate ->
-                                {
-                                    menuExpanded = false
-                                    regenerate(message.id, message.content)
-                                }
-                            },
-                        )
+                                },
+                                onCreateBranch = onCreateBranch?.let { createBranch ->
+                                    {
+                                        menuExpanded = false
+                                        createBranch(message.id)
+                                    }
+                                },
+                                onEditAndRegenerate = onEditAndRegenerate?.let {
+                                    {
+                                        editText = message.content
+                                        menuExpanded = false
+                                        editDialogOpen = true
+                                    }
+                                },
+                                onRegenerate = onEditAndRegenerate?.let { regenerate ->
+                                    {
+                                        menuExpanded = false
+                                        regenerate(message.id, message.content)
+                                    }
+                                },
+                            )
+                        }
                     }
                 }
             }

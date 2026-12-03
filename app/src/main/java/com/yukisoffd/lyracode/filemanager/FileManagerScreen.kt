@@ -150,6 +150,8 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import com.yukisoffd.lyracode.ChatController
 import com.yukisoffd.lyracode.ChatScreen
+import com.yukisoffd.lyracode.LocalPredictiveBackStyle
+import com.yukisoffd.lyracode.PredictiveBackStyle
 import com.yukisoffd.lyracode.R
 import com.yukisoffd.lyracode.ToolApprovalDialog
 import com.yukisoffd.lyracode.predictiveBackTransform
@@ -176,6 +178,7 @@ internal fun FileManagerScreen(
     settings: AppSettings,
     termuxExecutor: TermuxExecutor,
     onExit: () -> Unit,
+    nativeWindow: Boolean,
 ) {
     val context = LocalContext.current
     val systemCommandExecutor = remember(context, settings) { SystemCommandExecutor(context, settings) }
@@ -223,7 +226,8 @@ internal fun FileManagerScreen(
         }
         Unit
     }
-    BackHandler(enabled = !settings.predictiveBackEnabled, onBack = onExit)
+    val customPredictiveBack = settings.predictiveBackEnabled && LocalPredictiveBackStyle.current == PredictiveBackStyle.FOLLOW_EDGE
+    BackHandler(enabled = !customPredictiveBack && !nativeWindow, onBack = onExit)
 
     var openFile by remember { mutableStateOf<Pair<File, TextFileContent>?>(null) }
     var previewFile by remember { mutableStateOf<Pair<File, MediaPreviewKind>?>(null) }
@@ -263,6 +267,7 @@ internal fun FileManagerScreen(
             settings = settings,
             systemCommandExecutor = systemCommandExecutor,
             onExit = onExit,
+            nativeWindow = nativeWindow,
             externalRefreshRevision = aiFileChangeRevision,
             prootInstancesDirectory = prootInstancesDirectory,
             prootInstances = prootLinuxState.instances,
@@ -411,6 +416,7 @@ internal fun FileManagerScreen(
                         settings = settings,
                         termuxExecutor = termuxExecutor,
                         fileOperations = fileOperations,
+                        previewRoots = prootLinuxState.instances.map { it.rootfsDir },
                         onClose = { openFile = null },
                     )
                 }
@@ -541,6 +547,7 @@ private fun DualPaneFileManager(
     onOpenFile: (File) -> Unit,
     onOpenFileAs: (File, FileOpenMode) -> Unit,
     onExit: () -> Unit,
+    nativeWindow: Boolean,
     externalRefreshRevision: Int,
     prootInstancesDirectory: File,
     prootInstances: List<ProotLinuxInstance>,
@@ -549,7 +556,7 @@ private fun DualPaneFileManager(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val openPreview = rememberFilePreviewOpener()
+    val openPreview = rememberFilePreviewOpener(prootInstances.map { it.rootfsDir })
     val root = LocalFileOperations.storageRoot.absolutePath
     val privateRoot = prootInstances.firstOrNull()?.rootfsDir ?: prootInstancesDirectory
     val initialPath = if (sharedStorageGranted) root else privateRoot.absolutePath
@@ -699,16 +706,18 @@ private fun DualPaneFileManager(
         }
     }
 
+    val canNavigateUp = !isFileManagerNavigationRoot(File(activePath), File(activeNavigationRootPath))
+    val customPredictiveBack = settings.predictiveBackEnabled && LocalPredictiveBackStyle.current == PredictiveBackStyle.FOLLOW_EDGE
     val predictiveBackState = rememberPredictiveBackGestureState(
         // At the storage root the app shell owns the gesture so it can draw the
         // conversation page underneath the complete file-manager surface.
-        enabled = settings.predictiveBackEnabled && !isFileManagerNavigationRoot(File(activePath), File(activeNavigationRootPath)),
+        enabled = customPredictiveBack && canNavigateUp,
         onBack = {
             if (activePane == 0) skipNextLeftTransition = true else skipNextRightTransition = true
             navigateActivePaneBack()
         },
     )
-    BackHandler(enabled = !settings.predictiveBackEnabled, onBack = ::navigateActivePaneBack)
+    BackHandler(enabled = !customPredictiveBack && (canNavigateUp || !nativeWindow), onBack = ::navigateActivePaneBack)
     LaunchedEffect(leftPath) { skipNextLeftTransition = false }
     LaunchedEffect(rightPath) { skipNextRightTransition = false }
 
@@ -807,7 +816,7 @@ private fun DualPaneFileManager(
             },
             onPreview = {
                 action = null
-                openPreview(previewLanguageFor(selected.file)) {
+                openPreview(selected.file, previewLanguageFor(selected.file)) {
                     val readable = fileOperations.prepareReadableCopy(selected.file).getOrThrow()
                     try {
                         readable.inputStream().readPreviewHtml()
@@ -1874,11 +1883,12 @@ private fun FileEditorScreen(
     settings: AppSettings,
     termuxExecutor: TermuxExecutor,
     fileOperations: PrivilegedFileOperations,
+    previewRoots: List<File>,
     onClose: () -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val openPreview = rememberFilePreviewOpener()
+    val openPreview = rememberFilePreviewOpener(previewRoots)
     val languages = remember { EditorLanguages(context.assets) }
     var syntax by rememberSaveable(file.absolutePath) { mutableStateOf(languages.forFile(file)?.id) }
     var syntaxDialog by remember { mutableStateOf(false) }
@@ -2151,7 +2161,7 @@ private fun FileEditorScreen(
                 if (syntax in setOf("html", "svg", "markdown", "latex")) {
                     IconButton(onClick = {
                         val snapshot = handle.text()
-                        openPreview(syntax.orEmpty()) { snapshot }
+                        openPreview(file, syntax.orEmpty()) { snapshot }
                     }) {
                         Icon(Icons.Default.OpenInBrowser, contentDescription = context.getString(R.string.ui_preview))
                     }
@@ -2648,7 +2658,7 @@ private fun hasFileManagerPermission(context: Context): Boolean = runCatching {
     }
 }.getOrDefault(false)
 
-private fun openExternalFile(context: Context, file: File) {
+internal fun openExternalFile(context: Context, file: File) {
     runCatching {
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
         val extension = file.extension.lowercase()

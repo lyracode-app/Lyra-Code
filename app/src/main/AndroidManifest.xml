@@ -61,6 +61,21 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.LyraCode"
         tools:targetApi="31">
+        <activity android:name=".plugins.PluginManagerActivity" android:exported="false"
+            android:process=":plugins" android:launchMode="singleTop" />
+        <activity android:name=".plugins.PluginSurfaceActivity" android:exported="false"
+            android:process=":plugins" />
+        <activity android:name=".plugins.PluginAuthorizationActivity" android:exported="false"
+            android:process=":plugins" />
+        <activity android:name=".plugins.PluginRecoveryActivity" android:exported="false"
+            android:process=":plugin_recovery"
+            android:taskAffinity="" android:excludeFromRecents="true" android:noHistory="true"
+            android:theme="@android:style/Theme.NoDisplay" />
+        <activity android:name="com.combo.core.component.activity.BaseHostActivity"
+            android:exported="false" android:process=":plugins" />
+        <provider android:name=".plugins.PluginExtensionProvider"
+            android:authorities="${applicationId}.plugin-extensions"
+            android:exported="false" android:process=":plugins" />
         <service android:name=".webaccess.WebAccessForegroundService" android:exported="false"
             android:foregroundServiceType="specialUse" android:stopWithTask="true">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
@@ -95,6 +110,13 @@
             android:theme="@style/Theme.LyraCode">
         </activity>
         <activity
+            android:name=".AppPageActivity"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"
+            android:enableOnBackInvokedCallback="true"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize"
+            android:theme="@style/Theme.LyraCode" />
+        <activity
             android:name=".AppLauncherActivity"
             android:exported="false"
             android:taskAffinity=""
@@ -109,6 +131,7 @@
             android:icon="@mipmap/ic_launcher"
             android:roundIcon="@mipmap/ic_launcher_round"
             android:label="@string/app_name">
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/plugin_shortcuts" />
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
@@ -122,6 +145,7 @@
             android:icon="@mipmap/ic_launcher_angel"
             android:roundIcon="@mipmap/ic_launcher_angel"
             android:label="@string/app_name">
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/plugin_shortcuts" />
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />

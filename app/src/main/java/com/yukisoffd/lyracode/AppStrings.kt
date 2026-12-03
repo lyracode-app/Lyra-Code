@@ -3,6 +3,9 @@ package com.yukisoffd.lyracode
 import android.content.Context
 import android.content.res.Configuration
 import androidx.annotation.StringRes
+import com.yukisoffd.lyracode.plugins.PluginExtensions
+import com.yukisoffd.lyracode.plugins.withPluginTranslations
+import java.util.IllegalFormatException
 import java.util.Locale
 
 /**
@@ -20,12 +23,26 @@ internal object AppStrings {
 
     fun initialize(localizedContext: Context) {
         val configuration = Configuration(localizedContext.resources.configuration)
-        context = localizedContext.applicationContext.createConfigurationContext(configuration)
+        context = localizedContext.applicationContext.createConfigurationContext(configuration).withPluginTranslations()
     }
 
     fun get(@StringRes id: Int, vararg formatArgs: Any?): String {
         val localizedContext = checkNotNull(context) { "AppStrings has not been initialized" }
-        return localizedContext.resources.getString(id, *formatArgs)
+        val resources = localizedContext.resources
+        val registry = PluginExtensions.registry
+        if (registry.hasTexts()) {
+            val locale = resources.configuration.locales[0] ?: Locale.getDefault()
+            val replacement = registry.text(resources.getResourceEntryName(id), locale)
+            if (replacement != null) {
+                if (formatArgs.isEmpty()) return replacement
+                try {
+                    return String.format(locale, replacement, *formatArgs)
+                } catch (_: IllegalFormatException) {
+                    // The built-in translation remains available for an incompatible format.
+                }
+            }
+        }
+        return resources.getString(id, *formatArgs)
     }
 
     fun isEnglish(): Boolean = !(context

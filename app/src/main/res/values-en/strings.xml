@@ -727,7 +727,7 @@
     <string name="detail_about">About</string>
     <string name="detail_device">Device information</string>
     <string name="detail_default">Settings</string>
-    <string name="profile_hint">Profile Hint</string>
+    <string name="profile_hint">Tap to edit your avatar and nickname</string>
     <string name="default_user_name">Default User Name</string>
     <string name="search_models_placeholder">SearchModel service</string>
     <string name="action_add_model_service">AddModel service</string>
@@ -766,6 +766,11 @@
     <string name="workspace_hint">Workspace Hint</string>
     <string name="label_dynamic_color">Dynamic Color</string>
     <string name="predictive_back_title">Predictive back gesture</string>
+    <string name="predictive_back_style">Back animation style</string>
+    <string name="predictive_back_single_direction">Android system animation</string>
+    <string name="predictive_back_single_direction_desc">Use the system return animation when leaving a page window.</string>
+    <string name="predictive_back_follow_edge">Follow swipe edge</string>
+    <string name="predictive_back_follow_edge_desc">The page slides right from the left edge and left from the right edge.</string>
     <string name="menu_theme_mode">Menu Theme Mode</string>
     <string name="menu_font_size">Font size</string>
     <string name="menu_refresh_rate">Refresh rate</string>
@@ -1342,6 +1347,7 @@
     <string name="todo_marked_as">Marked As %1$s %2$s</string>
     <!-- AppShell.kt — TopAppBar / Remaining -->
     <string name="cd_menu">Menu</string>
+    <string name="cd_close_drawer">Close sidebar</string>
     <string name="date_format_year_month">MMM yyyy</string>
     <string name="action_checking_update">Checking for updates...</string>
     <!-- Workspace @ picker, tool detail, and streaming output -->

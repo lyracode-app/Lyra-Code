@@ -1,5 +1,7 @@
 package com.yukisoffd.lyracode
 
+import com.yukisoffd.lyracode.plugins.PluginContentOutlet
+
 import android.content.Context
 import android.net.Uri
 import android.provider.Settings
@@ -30,10 +32,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalDrawerSheet
-import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -50,6 +52,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
@@ -64,6 +67,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
 import com.yukisoffd.lyracode.data.AppSettings
 import com.yukisoffd.lyracode.data.DeepSeekHarnessBalanceWorker
@@ -90,6 +94,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -108,6 +113,16 @@ private const val PAGE_STATS = 4
 private const val PAGE_TASKS = 5
 private const val PAGE_ARCHIVE = 6
 private const val PAGE_SETTINGS = 7
+private val appPages = listOf(
+    "chat" to R.string.nav_tab_ai_chat,
+    "files" to R.string.nav_tab_files,
+    "terminal" to R.string.nav_tab_terminal,
+    "logs" to R.string.nav_tab_log,
+    "statistics" to R.string.nav_tab_statistics,
+    "tasks" to R.string.nav_tab_tasks,
+    "archive" to R.string.nav_tab_archive,
+    "settings" to R.string.nav_tab_settings,
+)
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalComposeUiApi::class)
 @Composable
@@ -136,6 +151,7 @@ internal fun LyraCodeApp(
     onDynamicColorChange: (Boolean) -> Unit,
     predictiveBackEnabled: Boolean,
     onPredictiveBackChange: (Boolean) -> Unit,
+    onPredictiveBackStyleChange: (PredictiveBackStyle) -> Unit,
     languageMode: String,
     onLanguageModeChange: (String) -> Unit,
     refreshRateMode: String,
@@ -144,11 +160,16 @@ internal fun LyraCodeApp(
     customFontScale: Float,
     onFontScaleModeChange: (String) -> Unit,
     onCustomFontScaleChange: (Float) -> Unit,
+    windowPage: Int?,
+    windowSettingsDetail: String?,
+    openPageWindow: (Int, String?, Boolean) -> Unit,
+    closePageWindow: () -> Unit,
 ) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val harness = settings.deepSeekHarnessAccount
     LaunchedEffect(harness, controller) {
+        if (windowPage != null) return@LaunchedEffect
         var previous = harness.accounts.value.keys
         harness.accounts.map { it.keys }.distinctUntilChanged().collect { ids ->
             if (ids != previous) {
@@ -160,6 +181,7 @@ internal fun LyraCodeApp(
         }
     }
     LaunchedEffect(harness, lifecycle) {
+        if (windowPage != null) return@LaunchedEffect
         harness.accounts.map { accounts -> accounts.filterValues { it.alert != null }.keys }
             .distinctUntilChanged().collectLatest { ids ->
                 DeepSeekHarnessBalanceWorker.schedule(context.applicationContext, enabled = ids.isNotEmpty())
@@ -173,30 +195,51 @@ internal fun LyraCodeApp(
                 }
             }
     }
-    val pages = listOf(
-        context.getString(R.string.nav_tab_ai_chat),
-        context.getString(R.string.nav_tab_files),
-        context.getString(R.string.nav_tab_terminal),
-        context.getString(R.string.nav_tab_log),
-        context.getString(R.string.nav_tab_statistics),
-        context.getString(R.string.nav_tab_tasks),
-        context.getString(R.string.nav_tab_archive),
-        context.getString(R.string.nav_tab_settings),
-    )
-    var selectedPage by rememberSaveable { mutableIntStateOf(PAGE_CHAT) }
+    val pages = appPages.map { (_, title) -> uiText(title) }
+    var selectedPage by rememberSaveable { mutableIntStateOf(windowPage ?: PAGE_CHAT) }
+    var skipNextPageTransition by remember { mutableStateOf(false) }
     val safeSelectedPage = selectedPage.coerceIn(0, pages.lastIndex)
+    val isChatPage = safeSelectedPage == PAGE_CHAT
+    val useSystemBack = predictiveBackEnabled && LocalPredictiveBackStyle.current == PredictiveBackStyle.SYSTEM
     val controllerStatus = controller.status.value
     val drawerState = rememberDrawerState(DrawerValue.Closed)
+    val drawerSaveableState = rememberSaveableStateHolder()
     val scope = rememberCoroutineScope()
     val keyboardAvoidanceOffsetPx = rememberAnimatedKeyboardAvoidanceOffsetPx()
-    val drawerVisible =
-        drawerState.currentValue != DrawerValue.Closed ||
-            drawerState.targetValue != DrawerValue.Closed
+    val drawerVisible = isChatPage && (drawerState.isOpen || drawerState.targetValue == DrawerValue.Open)
     val drawerKeyboardOffsetPx = if (drawerVisible) keyboardAvoidanceOffsetPx else 0
     val chatKeyboardOffsetPx = if (drawerVisible) 0 else keyboardAvoidanceOffsetPx
     val drawerKeyboardOffsetDp = with(LocalDensity.current) { drawerKeyboardOffsetPx.toDp() }
     val focusManager = LocalFocusManager.current
     val softwareKeyboardController = LocalSoftwareKeyboardController.current
+    var openingPageWindow by remember { mutableStateOf(false) }
+    fun closeDrawer() {
+        scope.launch { drawerState.close() }
+    }
+    fun selectDrawerPage(page: Int) {
+        when {
+            page == PAGE_CHAT -> closeDrawer()
+            !useSystemBack -> {
+                skipNextPageTransition = true
+                selectedPage = page
+            }
+            !openingPageWindow -> {
+                openingPageWindow = true
+                openPageWindow(page, null, false)
+            }
+        }
+    }
+    fun returnToChat() {
+        if (windowPage == null) selectedPage = PAGE_CHAT else closePageWindow()
+    }
+    LaunchedEffect(openingPageWindow) {
+        if (openingPageWindow) {
+            // Keep the drawer in the outgoing window until the new activity covers it.
+            lifecycle.currentStateFlow.first { !it.isAtLeast(Lifecycle.State.STARTED) }
+            drawerState.snapTo(DrawerValue.Closed)
+            openingPageWindow = false
+        }
+    }
     LaunchedEffect(drawerVisible) {
         focusManager.clearFocus(force = true)
         softwareKeyboardController?.hide()
@@ -217,8 +260,6 @@ internal fun LyraCodeApp(
     val activeModelName = controller.activeModel.value.ifBlank {
         activeProfile?.selectedModel.orEmpty().ifBlank { context.getString(R.string.label_model) }
     }
-    var nickname by remember { mutableStateOf(settings.userNickname) }
-    var avatarPath by remember { mutableStateOf(settings.userAvatarPath) }
     var skillsRevision by remember { mutableIntStateOf(0) }
     var skillStatus by remember { mutableStateOf("") }
     var backupStatus by remember { mutableStateOf("") }
@@ -234,11 +275,9 @@ internal fun LyraCodeApp(
     val skills = remember(skillsRevision, appSettingsRevision) { settings.installedSkills() }
     var settingsDetailTitle by rememberSaveable { mutableStateOf<String?>(null) }
     var settingsBackRequest by remember { mutableIntStateOf(0) }
-    var externalAccountTarget by rememberSaveable { mutableStateOf<String?>(null) }
     ChatGptUsageDialog(settings, settings.selectedProfile().chatGptAccountId)
     var conversationDetailsExpanded by rememberSaveable { mutableStateOf(false) }
     var showStatsAboutDialog by rememberSaveable { mutableStateOf(false) }
-    var skipNextPageTransition by remember { mutableStateOf(false) }
     fun requestNewConversation() {
         if (controller.requestNewConversation()) {
             selectedPage = PAGE_CHAT
@@ -260,6 +299,7 @@ internal fun LyraCodeApp(
         if (attempted) controller.settingsRevision.intValue++
     }
     LaunchedEffect(Unit) {
+        if (windowPage != null) return@LaunchedEffect
         val info = withContext(Dispatchers.IO) {
             updateManager.checkDailyForUpdateIfNeeded().getOrNull() ?: updateManager.latestAvailableUpdate()
         }
@@ -271,6 +311,7 @@ internal fun LyraCodeApp(
         }
     }
     LaunchedEffect(safeSelectedPage) {
+        if (!isChatPage) drawerState.snapTo(DrawerValue.Closed)
         if (safeSelectedPage != PAGE_SETTINGS) {
             settingsDetailTitle = null
             startupAccelerationUrl = null
@@ -283,7 +324,7 @@ internal fun LyraCodeApp(
         }
     }
     val pagePredictiveBackState = rememberPredictiveBackGestureState(
-        enabled = predictiveBackEnabled &&
+        enabled = predictiveBackEnabled && !useSystemBack && windowPage == null &&
             safeSelectedPage != PAGE_CHAT &&
             !(safeSelectedPage == PAGE_SETTINGS && settingsDetailTitle != null) &&
             !drawerState.isOpen,
@@ -291,23 +332,15 @@ internal fun LyraCodeApp(
         skipNextPageTransition = true
         selectedPage = PAGE_CHAT
     }
-    BackHandler(enabled = !predictiveBackEnabled && safeSelectedPage == PAGE_SETTINGS && settingsDetailTitle != null && !drawerState.isOpen) {
+    BackHandler(enabled = !predictiveBackEnabled && windowPage == null && safeSelectedPage == PAGE_SETTINGS && settingsDetailTitle != null && !drawerState.isOpen) {
         settingsBackRequest++
     }
-    BackHandler(enabled = !predictiveBackEnabled && safeSelectedPage != PAGE_CHAT && safeSelectedPage != PAGE_FILES && !(safeSelectedPage == PAGE_SETTINGS && settingsDetailTitle != null) && !drawerState.isOpen) {
-        selectedPage = PAGE_CHAT
+    BackHandler(enabled = (!predictiveBackEnabled || useSystemBack) && windowPage == null && safeSelectedPage != PAGE_CHAT && safeSelectedPage != PAGE_FILES && !(safeSelectedPage == PAGE_SETTINGS && settingsDetailTitle != null) && !drawerState.isOpen) {
+        returnToChat()
     }
-    BackHandler(enabled = drawerState.isOpen) {
-        if (safeSelectedPage != PAGE_FILES) selectedPage = PAGE_CHAT
-        scope.launch { drawerState.close() }
-    }
-    BackHandler(enabled = conversationDetailsExpanded && safeSelectedPage == PAGE_CHAT && !drawerState.isOpen) {
+    BackHandler(enabled = drawerVisible, onBack = ::closeDrawer)
+    BackHandler(enabled = conversationDetailsExpanded && isChatPage && !drawerVisible) {
         conversationDetailsExpanded = false
-    }
-    LaunchedEffect(safeSelectedPage, drawerState.currentValue) {
-        if (safeSelectedPage == PAGE_FILES && drawerState.isOpen) {
-            drawerState.snapTo(DrawerValue.Closed)
-        }
     }
     val treeLauncher = com.yukisoffd.lyracode.workspace.rememberWorkspacePicker { uri: Uri? ->
         if (uri != null) {
@@ -320,7 +353,7 @@ internal fun LyraCodeApp(
             controller.createProject(uri)?.let { project ->
                 selectedPage = PAGE_CHAT
                 appNotice = context.getString(R.string.notice_project_created, project.name)
-                scope.launch { drawerState.close() }
+                closeDrawer()
             }
         }
     }
@@ -360,9 +393,11 @@ internal fun LyraCodeApp(
             info = info,
             download = updateDownload,
             onOpenGitHubAcceleration = { url ->
-                startupAccelerationReturnPage = safeSelectedPage
-                startupAccelerationUrl = url
-                selectedPage = PAGE_SETTINGS
+                scope.launch {
+                    startupAccelerationReturnPage = safeSelectedPage
+                    startupAccelerationUrl = url
+                    selectedPage = PAGE_SETTINGS
+                }
             },
             onDismiss = {
                 startupUpdateInfo = null
@@ -374,6 +409,7 @@ internal fun LyraCodeApp(
     val renderAppTopBar: @Composable (Int) -> Unit = { page ->
         if (page != PAGE_FILES && page != PAGE_SETTINGS) TopAppBar(
             expandedHeight = 56.dp,
+            windowInsets = mainActivityInsets().only(WindowInsetsSides.Top),
             colors = TopAppBarDefaults.topAppBarColors(
                 containerColor = MaterialTheme.colorScheme.background,
                 titleContentColor = MaterialTheme.colorScheme.onBackground,
@@ -382,10 +418,16 @@ internal fun LyraCodeApp(
             ),
             navigationIcon = {
                 IconButton(
-                    onClick = { scope.launch { drawerState.open() } },
+                    onClick = {
+                        if (page == PAGE_CHAT) scope.launch { drawerState.open() }
+                        else returnToChat()
+                    },
                     modifier = Modifier.width(64.dp),
                 ) {
-                    Icon(Icons.Default.Menu, contentDescription = context.getString(R.string.cd_menu))
+                    Icon(
+                        if (page == PAGE_CHAT) Icons.Default.Menu else Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = context.getString(if (page == PAGE_CHAT) R.string.cd_menu else R.string.cd_back),
+                    )
                 }
             },
             title = {
@@ -461,72 +503,37 @@ internal fun LyraCodeApp(
         )
     }
 
-    ModalNavigationDrawer(
-        drawerState = drawerState,
-        gesturesEnabled = safeSelectedPage != PAGE_FILES,
+    PushingChatDrawer(
+        state = drawerState,
+        enabled = isChatPage,
+        visible = drawerVisible,
+        onClose = ::closeDrawer,
         drawerContent = {
-            if (safeSelectedPage != PAGE_FILES) ModalDrawerSheet(
-                modifier = Modifier.fillMaxWidth(0.86f),
-                drawerContainerColor = MaterialTheme.colorScheme.background,
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(bottom = drawerKeyboardOffsetDp),
-                ) {
-                    KimiDrawerContent(
-                        settings = settings,
-                        pages = pages,
-                        selectedPage = safeSelectedPage,
-                        languageMode = languageMode,
-                        controller = controller,
-                        nickname = nickname,
-                        avatarPath = avatarPath,
-                        keyboardAvoidanceOffsetPx = drawerKeyboardOffsetPx,
-                        onProfileChanged = { newNickname, newAvatarPath ->
-                            nickname = newNickname
-                            avatarPath = newAvatarPath
-                        },
-                        onOpenAccounts = { channel ->
-                            scope.launch {
-                                drawerState.close()
-                                externalAccountTarget = channel
-                                selectedPage = PAGE_SETTINGS
-                            }
-                        },
-                        onSelectPage = { index ->
-                            if (index == PAGE_FILES) {
-                                scope.launch {
-                                    drawerState.close()
-                                    selectedPage = index
-                                }
-                            } else {
-                                selectedPage = index
-                                scope.launch { drawerState.close() }
-                            }
-                        },
-                        onNewConversation = {
-                            requestNewConversation()
-                            scope.launch { drawerState.close() }
-                        },
-                        onCreateProject = {
-                            projectTreeLauncher()
-                        },
-                        onNewProjectConversation = { projectId ->
-                            if (controller.startProjectConversation(projectId)) {
-                                selectedPage = PAGE_CHAT
-                                scope.launch { drawerState.close() }
-                            } else {
-                                appNotice = context.getString(R.string.notice_already_in_new_project_chat)
-                            }
-                        },
-                        onSelectConversation = { id ->
-                            controller.selectConversation(id)
-                            selectedPage = PAGE_CHAT
-                            scope.launch { drawerState.close() }
-                        },
-                    )
-                }
+            drawerSaveableState.SaveableStateProvider("chat-drawer") {
+                KimiDrawerContent(
+                    pages = pages.take(PAGE_SETTINGS),
+                    selectedPage = PAGE_CHAT,
+                    languageMode = languageMode,
+                    controller = controller,
+                    nickname = settings.userNickname,
+                    avatarPath = settings.userAvatarPath,
+                    keyboardAvoidanceOffsetPx = drawerKeyboardOffsetPx,
+                    onOpenSettings = { selectDrawerPage(PAGE_SETTINGS) },
+                    onSelectPage = ::selectDrawerPage,
+                    onCreateProject = { projectTreeLauncher() },
+                    onNewProjectConversation = { projectId ->
+                        if (controller.startProjectConversation(projectId)) {
+                            closeDrawer()
+                        } else {
+                            appNotice = context.getString(R.string.notice_already_in_new_project_chat)
+                        }
+                    },
+                    onSelectConversation = { id ->
+                        controller.selectConversation(id)
+                        closeDrawer()
+                    },
+                    modifier = Modifier.padding(bottom = drawerKeyboardOffsetDp),
+                )
             }
         },
     ) {
@@ -538,12 +545,14 @@ internal fun LyraCodeApp(
                         topBar = { renderAppTopBar(PAGE_CHAT) },
                     ) { targetPadding ->
                         Box(Modifier.padding(targetPadding)) {
-                            ChatScreen(
-                                controller = controller,
-                                settings = settings,
-                                termuxExecutor = termuxExecutor,
-                                keyboardLiftPx = chatKeyboardOffsetPx,
-                            )
+                            PluginContentOutlet("app.page.chat", page = true) {
+                                ChatScreen(
+                                    controller = controller,
+                                    settings = settings,
+                                    termuxExecutor = termuxExecutor,
+                                    keyboardLiftPx = chatKeyboardOffsetPx,
+                                )
+                            }
                         }
                     }
                     Box(
@@ -580,101 +589,107 @@ internal fun LyraCodeApp(
                     },
                     label = "page-transition",
                 ) { page ->
-                    when (page) {
-                        PAGE_CHAT -> ChatScreen(
-                            controller = controller,
-                            settings = settings,
-                            termuxExecutor = termuxExecutor,
-                            keyboardLiftPx = chatKeyboardOffsetPx,
-                        )
-                        PAGE_FILES -> FileManagerScreen(
-                            controller = controller,
-                            settings = settings,
-                            termuxExecutor = termuxExecutor,
-                            onExit = { selectedPage = PAGE_CHAT },
-                        )
-                        PAGE_TERMINAL -> TerminalScreen(
-                            settings = settings,
-                            sessionManager = sshTerminalSessionManager,
-                            localSessionManager = localProotTerminalSessionManager,
-                        )
-                        PAGE_LOG -> LogScreen(auditLogStore)
-                        PAGE_STATS -> UsageStatsScreen(
-                            controller = controller,
-                            showAboutDialog = showStatsAboutDialog,
-                            onDismissAboutDialog = { showStatsAboutDialog = false },
-                        )
-                        PAGE_TASKS -> TaskScreen(settings, downloadTaskManager, scheduledTaskManager)
-                        PAGE_ARCHIVE -> ArchivedConversationsScreen(controller)
-                        PAGE_SETTINGS -> SettingsScreen(
-                            settings = settings,
-                            controller = controller,
-                            workspaceManager = workspaceManager,
-                            termuxExecutor = termuxExecutor,
-                            mcpClientManager = mcpClientManager,
-                            sshExecutor = sshExecutor,
-                            systemCommandExecutor = systemCommandExecutor,
-                            webDavClient = webDavClient,
-                            fileTransferClient = fileTransferClient,
-                            backupManager = backupManager,
-                            miniServerManager = miniServerManager,
-                            localMcpServerManager = localMcpServerManager,
-                            webAccessManager = webAccessManager,
-                            skills = skills,
-                            skillStatus = skillStatus,
-                            backupStatus = backupStatus,
-                            themeMode = themeMode,
-                            onThemeModeChange = onThemeModeChange,
-                            dynamicColorEnabled = dynamicColorEnabled,
-                            onDynamicColorChange = onDynamicColorChange,
-                            predictiveBackEnabled = predictiveBackEnabled,
-                            onPredictiveBackChange = onPredictiveBackChange,
-                            languageMode = languageMode,
-                            onLanguageModeChange = onLanguageModeChange,
-                            refreshRateMode = refreshRateMode,
-                            onRefreshRateModeChange = onRefreshRateModeChange,
-                            fontScaleMode = fontScaleMode,
-                            customFontScale = customFontScale,
-                            onFontScaleModeChange = onFontScaleModeChange,
-                            onCustomFontScaleChange = onCustomFontScaleChange,
-                            onImportSkillFile = { skillFileLauncher.launch("*/*") },
-                            onImportSkillRepository = { url ->
-                                skillStatus = context.getString(R.string.skill_downloading)
-                                scope.launch {
-                                    val result = withContext(Dispatchers.IO) { settings.importSkillRepository(url) }
-                                    updateSkillImportStatus(result)
-                                }
-                            },
-                            onImportSkillMarkdown = { text ->
-                                updateSkillImportStatus(settings.importSkillMarkdown("manual_SKILL.md", text))
-                            },
-                            onImportBackup = { mode ->
-                                backupImportMode = mode
-                                backupZipLauncher.launch("application/zip")
-                            },
-                            onBackupStatusChange = ::updateBackupStatus,
-                            updateAvailable = aboutUpdateAvailable,
-                            onUpdateAvailabilityChange = { aboutUpdateAvailable = it },
-                            settingsBackRequest = settingsBackRequest,
-                            externalAccountTarget = externalAccountTarget,
-                            onExternalAccountOpened = { externalAccountTarget = null },
-                            updateDownload = updateDownload,
-                            externalGitHubAccelerationUrl = startupAccelerationUrl,
-                            onExternalGitHubAccelerationClosed = {
-                                selectedPage = startupAccelerationReturnPage
-                                startupAccelerationUrl = null
-                            },
-                            onDetailTitleChange = { settingsDetailTitle = it },
-                            onOpenDrawer = { scope.launch { drawerState.open() } },
-                            onToggleSkill = { id, enabled ->
-                                settings.setSkillEnabled(id, enabled)
-                                skillsRevision++
-                            },
-                            onDeleteSkill = { id ->
-                                settings.deleteSkill(id)
-                                skillsRevision++
-                            },
-                        )
+                    PluginContentOutlet("app.page.${appPages[page].first}", page = true) {
+                        when (page) {
+                            PAGE_CHAT -> ChatScreen(
+                                controller = controller,
+                                settings = settings,
+                                termuxExecutor = termuxExecutor,
+                                keyboardLiftPx = chatKeyboardOffsetPx,
+                            )
+                            PAGE_FILES -> FileManagerScreen(
+                                controller = controller,
+                                settings = settings,
+                                termuxExecutor = termuxExecutor,
+                                onExit = ::returnToChat,
+                                nativeWindow = windowPage != null,
+                            )
+                            PAGE_TERMINAL -> TerminalScreen(
+                                settings = settings,
+                                sessionManager = sshTerminalSessionManager,
+                                localSessionManager = localProotTerminalSessionManager,
+                            )
+                            PAGE_LOG -> LogScreen(auditLogStore)
+                            PAGE_STATS -> UsageStatsScreen(
+                                controller = controller,
+                                showAboutDialog = showStatsAboutDialog,
+                                onDismissAboutDialog = { showStatsAboutDialog = false },
+                            )
+                            PAGE_TASKS -> TaskScreen(settings, downloadTaskManager, scheduledTaskManager)
+                            PAGE_ARCHIVE -> ArchivedConversationsScreen(controller)
+                            PAGE_SETTINGS -> SettingsScreen(
+                                settings = settings,
+                                controller = controller,
+                                workspaceManager = workspaceManager,
+                                termuxExecutor = termuxExecutor,
+                                mcpClientManager = mcpClientManager,
+                                sshExecutor = sshExecutor,
+                                systemCommandExecutor = systemCommandExecutor,
+                                webDavClient = webDavClient,
+                                fileTransferClient = fileTransferClient,
+                                backupManager = backupManager,
+                                miniServerManager = miniServerManager,
+                                localMcpServerManager = localMcpServerManager,
+                                webAccessManager = webAccessManager,
+                                skills = skills,
+                                skillStatus = skillStatus,
+                                backupStatus = backupStatus,
+                                themeMode = themeMode,
+                                onThemeModeChange = onThemeModeChange,
+                                dynamicColorEnabled = dynamicColorEnabled,
+                                onDynamicColorChange = onDynamicColorChange,
+                                predictiveBackEnabled = predictiveBackEnabled,
+                                onPredictiveBackChange = onPredictiveBackChange,
+                                onPredictiveBackStyleChange = onPredictiveBackStyleChange,
+                                languageMode = languageMode,
+                                onLanguageModeChange = onLanguageModeChange,
+                                refreshRateMode = refreshRateMode,
+                                onRefreshRateModeChange = onRefreshRateModeChange,
+                                fontScaleMode = fontScaleMode,
+                                customFontScale = customFontScale,
+                                onFontScaleModeChange = onFontScaleModeChange,
+                                onCustomFontScaleChange = onCustomFontScaleChange,
+                                onImportSkillFile = { skillFileLauncher.launch("*/*") },
+                                onImportSkillRepository = { url ->
+                                    skillStatus = context.getString(R.string.skill_downloading)
+                                    scope.launch {
+                                        val result = withContext(Dispatchers.IO) { settings.importSkillRepository(url) }
+                                        updateSkillImportStatus(result)
+                                    }
+                                },
+                                onImportSkillMarkdown = { text ->
+                                    updateSkillImportStatus(settings.importSkillMarkdown("manual_SKILL.md", text))
+                                },
+                                onImportBackup = { mode ->
+                                    backupImportMode = mode
+                                    backupZipLauncher.launch("application/zip")
+                                },
+                                onBackupStatusChange = ::updateBackupStatus,
+                                updateAvailable = aboutUpdateAvailable,
+                                onUpdateAvailabilityChange = { aboutUpdateAvailable = it },
+                                settingsBackRequest = settingsBackRequest,
+                                updateDownload = updateDownload,
+                                externalGitHubAccelerationUrl = startupAccelerationUrl,
+                                onExternalGitHubAccelerationClosed = {
+                                    selectedPage = startupAccelerationReturnPage
+                                    startupAccelerationUrl = null
+                                },
+                                onDetailTitleChange = { settingsDetailTitle = it },
+                                onExit = ::returnToChat,
+                                windowDetail = windowSettingsDetail,
+                                onOpenPageWindow = { detail, replacingLocalPage ->
+                                    openPageWindow(PAGE_SETTINGS, detail, replacingLocalPage)
+                                },
+                                onToggleSkill = { id, enabled ->
+                                    settings.setSkillEnabled(id, enabled)
+                                    skillsRevision++
+                                },
+                                onDeleteSkill = { id ->
+                                    settings.deleteSkill(id)
+                                    skillsRevision++
+                                },
+                            )
+                        }
                     }
                 }
                 AnimatedVisibility(

@@ -7,6 +7,7 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
+import com.yukisoffd.lyracode.PredictiveBackStyle
 import com.yukisoffd.lyracode.R
 import com.yukisoffd.lyracode.ai.SubAgentLimits
 import com.yukisoffd.lyracode.mcp.McpJsonConfig
@@ -273,6 +274,10 @@ class AppSettings(context: Context) {
     var predictiveBackEnabled: Boolean
         get() = plainPrefs.getBoolean(KEY_PREDICTIVE_BACK_ENABLED, false)
         set(value) = plainPrefs.edit().putBoolean(KEY_PREDICTIVE_BACK_ENABLED, value).apply()
+
+    internal var predictiveBackStyle: PredictiveBackStyle
+        get() = PredictiveBackStyle.fromId(plainPrefs.getString(KEY_PREDICTIVE_BACK_STYLE, null))
+        set(value) = plainPrefs.edit().putString(KEY_PREDICTIVE_BACK_STYLE, value.id).apply()
 
     var deviceInteractionExperimentalEnabled: Boolean
         get() = plainPrefs.getBoolean(KEY_DEVICE_INTERACTION_EXPERIMENTAL_ENABLED, false)
@@ -1576,6 +1581,7 @@ class AppSettings(context: Context) {
             .put("themeMode", themeMode)
             .put("dynamicColorEnabled", dynamicColorEnabled)
             .put("predictiveBackEnabled", predictiveBackEnabled)
+            .put("predictiveBackStyle", predictiveBackStyle.id)
             .put("customThemeColorEnabled", customThemeColorEnabled)
             .put("customThemeColor", customThemeColor)
             .put("languageMode", languageMode)
@@ -1718,6 +1724,8 @@ class AppSettings(context: Context) {
         root.optString("customThemeColor").takeIf { it.isNotBlank() }?.let { customThemeColor = it }
         if (root.has("dynamicColorEnabled")) dynamicColorEnabled = root.optBoolean("dynamicColorEnabled")
         if (root.has("predictiveBackEnabled")) predictiveBackEnabled = root.optBoolean("predictiveBackEnabled")
+        PredictiveBackStyle.entries.firstOrNull { it.id == root.optString("predictiveBackStyle") }
+            ?.let { predictiveBackStyle = it }
         root.optString("languageMode").takeIf { it.isNotBlank() }?.let { languageMode = it }
         root.optString("refreshRateMode").takeIf { it.isNotBlank() }?.let { refreshRateMode = it }
         root.optString("fontScaleMode").takeIf { it.isNotBlank() }?.let { fontScaleMode = it }
@@ -2465,6 +2473,7 @@ class AppSettings(context: Context) {
         private const val KEY_THEME_MODE = "theme_mode"
         private const val KEY_DYNAMIC_COLOR_ENABLED = "dynamic_color_enabled"
         private const val KEY_PREDICTIVE_BACK_ENABLED = "predictive_back_enabled"
+        private const val KEY_PREDICTIVE_BACK_STYLE = "predictive_back_style"
         private const val KEY_DEVICE_INTERACTION_EXPERIMENTAL_ENABLED = "device_interaction_experimental_enabled"
         private const val KEY_CUSTOM_THEME_COLOR_ENABLED = "custom_theme_color_enabled"
         private const val KEY_CUSTOM_THEME_COLOR = "custom_theme_color"
@@ -2616,7 +2625,7 @@ class AppSettings(context: Context) {
             LANGUAGE_ZH_CN -> LANGUAGE_ZH_CN
             LANGUAGE_ZH_TW -> LANGUAGE_ZH_TW
             LANGUAGE_EN -> LANGUAGE_EN
-            else -> LANGUAGE_SYSTEM
+            else -> com.yukisoffd.lyracode.plugins.pluginLanguageTag(value.trim()) ?: LANGUAGE_SYSTEM
         }
 
         fun normalizeFileTransferProtocol(value: String): String = when (value.trim().lowercase()) {

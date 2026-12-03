@@ -10,6 +10,17 @@ import org.junit.Test
 
 class ProviderHistoryShapeTest {
     @Test
+    fun `provider history drops local usage details from assistant messages`() {
+        val stored = JSONObject().put("role", "assistant").put("content", "answer")
+            .put(LYRA_USAGE_KEY, JSONObject().put("inputTokens", 16).put("endpoint", "https://example.invalid/reply"))
+        val prompt = message(1L, "assistant", "answer", rawJson = stored.toString())
+            .toPromptJson(routeVisualAttachments = false) { _, _, _ -> error("No attachments") }
+
+        assertEquals("answer", prompt.getString("content"))
+        assertFalse(prompt.has(LYRA_USAGE_KEY))
+    }
+
+    @Test
     fun `openai history keeps tool call adjacency and appends a steer turn`() {
         val groups = openAiHistoryGroups(
             source = historyWithSteer(),

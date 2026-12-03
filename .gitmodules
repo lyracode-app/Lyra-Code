@@ -1,3 +1,7 @@
 [submodule "lyra_x11"]
 	path = lyra_x11
 	url = git@github.com:lyracode-app/lyra_x11.git
+[submodule "third_party/ComboLite"]
+	path = third_party/ComboLite
+	url = https://github.com/lyracode-app/ComboLite.git
+	branch = master

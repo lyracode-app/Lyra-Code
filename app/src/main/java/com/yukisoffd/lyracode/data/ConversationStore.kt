@@ -5,6 +5,7 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import android.net.Uri
+import androidx.core.database.sqlite.transaction
 import com.yukisoffd.lyracode.R
 import com.yukisoffd.lyracode.workspace.UploadedFileManager
 import com.yukisoffd.lyracode.workspace.externalizeInlineAttachmentDataUrls
@@ -595,7 +596,7 @@ class ConversationStore(private val appContext: Context, inMemory: Boolean = fal
         autoCompressionTokenThreshold: Long,
         projectId: Long,
     ): Long {
-        return writableDatabase.insert(
+        return writableDatabase.insertOrThrow(
             "conversations",
             null,
             ContentValues().apply {
@@ -780,7 +781,7 @@ class ConversationStore(private val appContext: Context, inMemory: Boolean = fal
         updatedAt: Long,
         pinnedAt: Long,
         archivedAt: Long,
-    ): Long = writableDatabase.insert(
+    ): Long = writableDatabase.insertOrThrow(
         "projects",
         null,
         ContentValues().apply {
@@ -1028,7 +1029,7 @@ class ConversationStore(private val appContext: Context, inMemory: Boolean = fal
         createdAt: Long,
     ): Long {
         val storedContent = messageContentForStorage(content)
-        val id = writableDatabase.insert(
+        val id = writableDatabase.insertOrThrow(
             "messages",
             null,
             ContentValues().apply {
@@ -1474,13 +1475,17 @@ class ConversationStore(private val appContext: Context, inMemory: Boolean = fal
 
     fun importJson(root: JSONObject, mode: String): String {
         val array = root.optJSONArray("conversations") ?: return appContext.getString(R.string.notice_no_compatible_data)
+        return writableDatabase.transaction { importConversations(root, array, mode) }
+    }
+
+    private fun SQLiteDatabase.importConversations(root: JSONObject, array: JSONArray, mode: String): String {
         if (mode == "replace") {
-            writableDatabase.delete("usage_model_requests", null, null)
-            writableDatabase.delete("usage_message_events", null, null)
-            writableDatabase.delete("sub_agent_tasks", null, null)
-            writableDatabase.delete("messages", null, null)
-            writableDatabase.delete("conversations", null, null)
-            writableDatabase.delete("projects", null, null)
+            delete("usage_model_requests", null, null)
+            delete("usage_message_events", null, null)
+            delete("sub_agent_tasks", null, null)
+            delete("messages", null, null)
+            delete("conversations", null, null)
+            delete("projects", null, null)
         }
         val importedProjectIds = mutableMapOf<Long, Long>()
         val projectArray = root.optJSONArray("projects") ?: JSONArray()
@@ -1694,7 +1699,10 @@ class ConversationStore(private val appContext: Context, inMemory: Boolean = fal
 
     private fun ChatMessage.toOpenAiJson(): JSONObject {
         val raw = rawJson?.takeIf { it.isNotBlank() }?.let { runCatching { JSONObject(it) }.getOrNull() }
-            ?.also { sanitizeAssistantRaw(it) }
+            ?.also {
+                sanitizeAssistantRaw(it)
+                it.remove(com.yukisoffd.lyracode.ai.LYRA_USAGE_KEY)
+            }
         return raw ?: JSONObject()
             .put("role", role)
             .put("content", if (role == "assistant") cleanGeneratedText(content) else content)

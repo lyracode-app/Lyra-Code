@@ -1,0 +1,8 @@
+<resources>
+    <string name="app_name">Lyra 外掛程式範例</string>
+    <string name="counter">ComboLite %1$s · 已點擊 %2$d 次</string>
+    <string name="demo_instructions">將 Lyra 示範協定的基礎網址設為 https://example.invalid，並新增模型 demo。</string>
+    <string name="display_settings">Android 顯示設定</string>
+    <string name="browser">離線瀏覽器</string>
+    <string name="opened_from">入口：%1$s</string>
+</resources>

@@ -20,6 +20,18 @@ import com.yukisoffd.lyracode.data.ConversationStore
 import com.yukisoffd.lyracode.data.DeepSeekV4Tokenizer
 import com.yukisoffd.lyracode.data.messageTokenCosts
 import com.yukisoffd.lyracode.data.McpServerConfig
+import com.yukisoffd.lyracode.plugins.PluginExtensions
+import com.yukisoffd.lyracode.plugins.CapabilityKind
+import com.yukisoffd.lyracode.plugins.CapabilityBinding
+import com.yukisoffd.lyracode.plugins.CapabilityRegistry
+import com.yukisoffd.lyracode.plugins.ContributionMode
+import com.yukisoffd.lyracode.plugins.PluginOperations
+import com.yukisoffd.lyracode.plugins.MODEL_OPERATION
+import com.yukisoffd.lyracode.plugins.ModelProvider
+import com.yukisoffd.lyracode.plugins.TOOL_OPERATION
+import com.yukisoffd.lyracode.plugins.modelProvider
+import com.yukisoffd.lyracode.plugins.PluginFailure
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import com.yukisoffd.lyracode.data.McpToolDefinition
 import com.yukisoffd.lyracode.data.MediaGenerationKind
 import com.yukisoffd.lyracode.data.InterruptedWritePath
@@ -294,6 +306,10 @@ class OpenAiAgent(
         val input = firstUserMessage.trim().take(4000)
         require(input.isNotBlank()) { "首条消息不能为空" }
         val instruction = "Create a short title for the new conversation below. Use 4-12 Chinese characters for Chinese content or 2-6 words for English content. Output only the title, with no quotes, prefix, punctuation, or explanation."
+        if (profile.usesPluginProtocol) {
+            val title = requestPluginText(profile, model, instruction, input, TOPIC_SUMMARY_MAX_OUTPUT_TOKENS, "title")
+            return@withContext sanitizeConversationTopic(splitInlineThink(title, "").first)
+        }
         val rawTitle = when (profile.apiFormat) {
             ApiProfile.API_FORMAT_ANTHROPIC -> {
                 val payload = JSONObject().put("model", model).put("max_tokens", TOPIC_SUMMARY_MAX_OUTPUT_TOKENS).put("temperature", 0.2)
@@ -484,6 +500,7 @@ class OpenAiAgent(
         input: String,
         maxOutputTokens: Int,
     ): String {
+        if (profile.usesPluginProtocol) return requestPluginText(profile, model, instruction, input, maxOutputTokens, "compression")
         var budget = maxOutputTokens
         repeat(2) { attempt ->
             currentCoroutineContext().ensureActive()
@@ -606,19 +623,24 @@ class OpenAiAgent(
     private val reachabilityService = AgentReachabilityService(client, reachabilityClient)
 
     fun fetchModels(profile: ApiProfile): Result<List<String>> = when {
+        profile.usesPluginProtocol -> Result.failure(UnsupportedOperationException(uiText(R.string.plugins_protocol_help)))
         profile.isDeepSeekHarness -> runCatching { settings.deepSeekHarnessAccount.fetchModels(profile.id) }
         profile.isChatGpt -> runCatching { settings.chatGptAccount.fetchModels(profile.chatGptAccountId).map { it.slug } }
         else -> reachabilityService.fetchModels(profile)
     }
 
     fun checkReachability(profile: ApiProfile, models: List<String>): ProviderReachabilityReport =
-        reachabilityService.checkReachability(profile, models)
+        if (profile.usesPluginProtocol) ProviderReachabilityReport(false, 0, uiText(R.string.plugins_protocol_help),
+            models.map { checkModelReachability(profile, it) })
+        else reachabilityService.checkReachability(profile, models)
 
     fun checkProviderReachability(profile: ApiProfile): ProviderReachabilityResult =
-        reachabilityService.checkProviderReachability(profile)
+        if (profile.usesPluginProtocol) ProviderReachabilityResult(false, 0, uiText(R.string.plugins_protocol_help))
+        else reachabilityService.checkProviderReachability(profile)
 
     fun checkModelReachability(profile: ApiProfile, model: String): ModelReachabilityResult =
-        reachabilityService.checkModelReachability(profile, model)
+        if (profile.usesPluginProtocol) ModelReachabilityResult(model, false, 0, uiText(R.string.plugins_protocol_help))
+        else reachabilityService.checkModelReachability(profile, model)
 
     private fun replayBatchMatches(conversationId: Long, batch: OpenSubAgentBatch, call: ToolCall): Boolean {
         if (call.name != "run_sub_agents") return false
@@ -762,11 +784,26 @@ class OpenAiAgent(
                 val assistantId = conversationStore.addMessage(conversationId, "assistant", "", profileId = profile.id, model = model)
                 activeAssistantId = assistantId
                 onUpdate(ChatUpdate("", "", uiText(R.string.ui_generating), assistantId))
-                val result = streamModel(
+                val operations = if (scopedToolsFor(conversationId) == null && !isSubAgentConversation(conversationId)) {
+                    PluginOperations(context, CapabilityRegistry(PluginExtensions.catalog(context)))
+                } else null
+                val eventData = JSONObject().put("conversationId", conversationId).put("messageId", assistantId)
+                    .put("profileId", profile.id).put("apiFormat", profile.apiFormat).put("model", model)
+                    .put("endpoint", displayModelEndpoint(profile, model))
+                var actualModel = model
+                val result = try {
+                    val cancelledBy = operations?.before(MODEL_OPERATION, eventData) { patch ->
+                        patch.optString("model").trim().takeIf { it.isNotBlank() && it.length <= 256 }?.let {
+                            actualModel = it
+                            eventData.put("model", it).put("endpoint", displayModelEndpoint(profile, it))
+                        }
+                    }
+                    check(cancelledBy == null) { uiText(R.string.plugins_model_cancelled, cancelledBy.orEmpty()) }
+                    streamModel(
                     conversationId = conversationId,
                     excludeMessageId = assistantId,
                     profile = profile,
-                    model = model,
+                    model = actualModel,
                     onDelta = { content, thinking ->
                         conversationStore.updateMessage(assistantId, content = content, thinking = thinking)
                         onUpdate(ChatUpdate(content, thinking, uiText(R.string.ui_generating), assistantId))
@@ -792,21 +829,41 @@ class OpenAiAgent(
                             ),
                         )
                     },
-                )
+                    )
+                } catch (e: Exception) {
+                    if (e is CancellationException) throw e
+                    operations?.after(MODEL_OPERATION, eventData, "failed")
+                    throw e
+                }
                 currentCoroutineContext().ensureActive()
+                val inputEstimate = estimatedPromptInputTokens(conversationId, assistantId, actualModel)
+                val outputEstimate = estimatedAssistantOutputTokens(result.content, result.thinking, result.rawMessage.toString())
+                val usage = result.providerUsage
+                val usageDetails = JSONObject()
+                    .put("inputTokens", usage?.input ?: inputEstimate)
+                    .put("inputEstimated", usage?.input == null)
+                    .put("outputTokens", usage?.output ?: outputEstimate)
+                    .put("outputEstimated", usage?.output == null)
+                    .put("cachedInputTokens", usage?.cached)
+                    .put("cacheHitPercent", usage?.cacheHitPercent ?: result.deepSeekCacheHitRate)
+                    .put("endpoint", displayModelEndpoint(profile, actualModel))
+                    .put("model", actualModel)
+                    .put("localCache", result.fromCache)
                 conversationStore.updateMessage(
                     assistantId,
                     content = result.content,
                     thinking = result.thinking,
-                    rawJson = result.rawMessage.toString(),
+                    rawJson = result.rawMessage.put(LYRA_USAGE_KEY, usageDetails).toString(),
                     tokensPerSecond = result.tokensPerSecond,
                     deepSeekCacheHitRate = result.deepSeekCacheHitRate,
                 )
                 conversationStore.recordUsageModelRequest(
                     assistantId,
-                    estimatedPromptInputTokens(conversationId, assistantId, model),
-                    estimatedAssistantOutputTokens(result.content, result.thinking, result.rawMessage.toString()),
+                    inputEstimate,
+                    outputEstimate,
                 )
+                eventData.put("usage", usageDetails)
+                operations?.after(MODEL_OPERATION, eventData, "completed")
                 onUpdate(
                     ChatUpdate(
                         content = result.content,
@@ -1026,14 +1083,25 @@ class OpenAiAgent(
                     mergeRetriedStreamText(preservedThinking, thinking),
                 )
             }
-            val result = when (profile.apiFormat) {
-                ApiProfile.API_FORMAT_ANTHROPIC -> requestAnthropicModel(conversationId, excludeMessageId, profile, model, preservingDelta)
-                ApiProfile.API_FORMAT_GEMINI -> requestGeminiModel(conversationId, excludeMessageId, profile, model, preservingDelta)
-                else -> if (profile.usesResponsesApi) {
+            val registry = if (profile.usesPluginProtocol) {
+                PluginExtensions.catalog(context)
+                PluginExtensions.registry
+            } else PluginExtensions.registry
+            val result = when (val provider = registry.modelProvider(profile.apiFormat)) {
+                is ModelProvider.Plugin -> {
+                    val messages = normalizeChatCompletionsMessages(promptMessages(conversationId, excludeMessageId, false, profile))
+                    val tools = toolDefinitionsFor(conversationId)
+                    requestPluginModel(profile, model, messages, tools, "chat", provider = provider.binding)
+                        .also { preservingDelta(it.content, it.thinking) }
+                }
+                ModelProvider.BuiltIn.Anthropic -> requestAnthropicModel(conversationId, excludeMessageId, profile, model, preservingDelta)
+                ModelProvider.BuiltIn.Gemini -> requestGeminiModel(conversationId, excludeMessageId, profile, model, preservingDelta)
+                ModelProvider.BuiltIn.OpenAi -> if (profile.usesResponsesApi) {
                     streamResponsesModel(conversationId, excludeMessageId, profile, model, preservingDelta, onStatus)
                 } else {
                     streamOpenAiModel(conversationId, excludeMessageId, profile, model, preservingDelta)
                 }
+                null -> error(uiText(R.string.plugins_protocol_unavailable))
             }
             val mergedContent = mergeRetriedStreamText(preservedContent, result.content)
             val mergedThinking = mergeRetriedStreamText(preservedThinking, result.thinking)
@@ -1046,6 +1114,62 @@ class OpenAiAgent(
                 },
             )
         }
+    }
+
+    private fun displayModelEndpoint(profile: ApiProfile, model: String): String {
+        val endpoint = when {
+            profile.apiFormat == ApiProfile.API_FORMAT_GEMINI -> profile.geminiGenerateContentEndpoint(model)
+            profile.usesResponsesApi -> profile.responsesEndpoint
+            else -> profile.chatEndpoint
+        }
+        val url = endpoint.toHttpUrlOrNull() ?: return ""
+        return url.newBuilder().username("").password("").query(null).fragment(null).build().toString()
+    }
+
+    private suspend fun requestPluginText(
+        profile: ApiProfile, model: String, instruction: String, input: String, maxTokens: Int, purpose: String,
+    ): String {
+        val messages = JSONArray()
+            .put(JSONObject().put("role", "system").put("content", instruction))
+            .put(JSONObject().put("role", "user").put("content", input))
+        return requestPluginModel(profile, model, messages, JSONArray(), purpose, maxTokens).content
+    }
+
+    private suspend fun requestPluginModel(
+        profile: ApiProfile,
+        model: String,
+        messages: JSONArray,
+        tools: JSONArray,
+        purpose: String,
+        maxTokens: Int? = null,
+        provider: CapabilityBinding? = null,
+    ): StreamingResult {
+        require(profile.chatEndpoint.toHttpUrlOrNull() != null) { uiText(R.string.plugins_protocol_endpoint) }
+        val payload = JSONObject().put("model", model).put("endpoint", profile.chatEndpoint)
+            .put("apiKey", profile.apiKey).put("messages", messages).put("tools", tools).put("purpose", purpose)
+            .put("maxOutputTokens", maxTokens)
+        val binding = provider ?: CapabilityRegistry(PluginExtensions.catalog(context)).find(CapabilityKind.Model, profile.apiFormat)
+            ?: error(uiText(R.string.plugins_protocol_unavailable))
+        val result = try {
+            PluginExtensions.call(context, binding, profile.apiFormat, payload)
+        } catch (e: PluginFailure) {
+            throw IOException(uiText(e.id, *e.arguments), e)
+        }
+        val available = (0 until tools.length()).map { tools.getJSONObject(it).getJSONObject("function").getString("name") }.toSet()
+        val returnedCalls = result.optJSONArray("toolCalls") ?: JSONArray()
+        val ids = mutableSetOf<String>()
+        val calls = List(returnedCalls.length()) { index ->
+            val data = returnedCalls.getJSONObject(index)
+            val name = data.getString("name")
+            val id = data.optString("id").ifBlank { "plugin_call_$index" }
+            val arguments = data.getJSONObject("arguments")
+            require(name in available && ids.add(id)) { "Protocol returned an invalid tool call: $name" }
+            ToolCall(id, name, arguments, arguments.toString())
+        }
+        val content = cleanGeneratedText(result.optString("content"))
+        val thinking = cleanGeneratedText(result.optString("thinking"))
+        return StreamingResult(content, thinking, assistantRawMessage(content, thinking, calls), calls,
+            providerUsage = result.optJSONObject("usage")?.modelUsage())
     }
 
     private suspend fun streamResponsesModel(
@@ -1086,6 +1210,7 @@ class OpenAiAgent(
         val thinking = StringBuilder()
         val startedAtNanos = System.nanoTime()
         var outputTokens = 0L
+        var providerUsage = ModelUsage()
         var cacheHitRate: Double? = null
         var streamCompleted = false
         var responseStatus: String? = null
@@ -1179,6 +1304,7 @@ class OpenAiAgent(
                         event.optJSONObject("response")?.let { completed ->
                             responseStatus = deepSeekResponseFinishReason(completed, eventType)
                             val usage = completed.optJSONObject("usage")
+                            if (usage != null) providerUsage = providerUsage.merge(usage.modelUsage())
                             outputTokens = usage?.optLong("output_tokens", outputTokens) ?: outputTokens
                             if (isDeepSeekApiProfile(profile)) cacheHitRate = deepSeekCacheHitRate(usage)
                             collectCompletedResponseItems(completed, content, thinking, toolBuilders)
@@ -1223,6 +1349,7 @@ class OpenAiAgent(
             calls,
             outputTokensPerSecond(cleanContent, outputTokens, startedAtNanos),
             cacheHitRate,
+            providerUsage = providerUsage,
         )
     }
 
@@ -1279,6 +1406,7 @@ class OpenAiAgent(
         var promptTokens = 0L
         var completionTokens = 0L
         var cachedPromptTokens = 0L
+        var providerUsage = ModelUsage()
         var cacheHitRate: Double? = null
         var streamCompleted = false
         var finishReason: String? = null
@@ -1303,8 +1431,10 @@ class OpenAiAgent(
                 }
                 parseToolDelta(message, toolBuilders)
                 root.optJSONObject("usage")?.let { usage ->
+                    providerUsage = providerUsage.merge(usage.modelUsage())
                     promptTokens = usage.optLong("prompt_tokens", 0L)
                     completionTokens = usage.optLong("completion_tokens", 0L)
+                    if (isDeepSeekApiProfile(profile)) cacheHitRate = deepSeekCacheHitRate(usage)
                 }
                 streamCompleted = true
                 onDelta(content.toString(), thinking.toString())
@@ -1322,6 +1452,7 @@ class OpenAiAgent(
                     throw IOException(apiError.optString("message").ifBlank { apiError.toString() })
                 }
                 root.optJSONObject("usage")?.let { usage ->
+                    providerUsage = providerUsage.merge(usage.modelUsage())
                     promptTokens = usage.optLong("prompt_tokens", promptTokens)
                     completionTokens = usage.optLong("completion_tokens", completionTokens)
                     cachedPromptTokens = usage.optJSONObject("prompt_tokens_details")
@@ -1384,6 +1515,7 @@ class OpenAiAgent(
             calls,
             outputTokensPerSecond(cleanContent, completionTokens, startedAtNanos),
             cacheHitRate,
+            providerUsage = providerUsage,
         )
     }
 
@@ -1444,6 +1576,7 @@ class OpenAiAgent(
         val thinking = StringBuilder()
         val startedAtNanos = System.nanoTime()
         var outputTokens = 0L
+        var providerUsage = ModelUsage()
         val blockBuilders = linkedMapOf<Int, AnthropicBlockBuilder>()
         val nonStreamingBody = StringBuilder()
         var sawStreamingData = false
@@ -1469,9 +1602,13 @@ class OpenAiAgent(
                 }
                 val root = runCatching { JSONObject(data) }.getOrNull() ?: return@consumeModelStream true
                 root.optJSONObject("usage")?.let { usage ->
+                    providerUsage = providerUsage.merge(usage.modelUsage())
                     outputTokens = usage.optLong("output_tokens", outputTokens)
                 }
                 when (root.optString("type")) {
+                    "message_start" -> root.optJSONObject("message")?.optJSONObject("usage")?.let {
+                        providerUsage = providerUsage.merge(it.modelUsage())
+                    }
                     "message_delta" -> root.optJSONObject("delta")?.stringFieldOrNull("stop_reason")?.let { stopReason = it }
                     "message_stop" -> streamCompleted = true
                     "error" -> throw IOException(
@@ -1521,6 +1658,7 @@ class OpenAiAgent(
                 throw IOException("Anthropic 响应不完整或不是有效 JSON", error)
             }
             outputTokens = root.optJSONObject("usage")?.optLong("output_tokens", outputTokens) ?: outputTokens
+            root.optJSONObject("usage")?.let { providerUsage = providerUsage.merge(it.modelUsage()) }
             stopReason = root.stringFieldOrNull("stop_reason")
             val contentBlocks = root.optJSONArray("content") ?: JSONArray()
             for (index in 0 until contentBlocks.length()) {
@@ -1557,7 +1695,8 @@ class OpenAiAgent(
         val cleanThinking = cleanGeneratedText(thinking.toString())
         if (profile.usesOfficialDeepSeekEndpoint()) requireDeepSeekTurnComplete(stopReason, cleanContent, calls.isNotEmpty())
         val raw = assistantRawMessage(cleanContent, cleanThinking, calls)
-        return StreamingResult(cleanContent, cleanThinking, raw, calls, outputTokensPerSecond(cleanContent, outputTokens, startedAtNanos))
+        return StreamingResult(cleanContent, cleanThinking, raw, calls, outputTokensPerSecond(cleanContent, outputTokens, startedAtNanos),
+            providerUsage = providerUsage)
     }
 
     private suspend fun requestGeminiModel(
@@ -1617,7 +1756,8 @@ class OpenAiAgent(
             onDelta(cleanContent, "")
             val raw = assistantRawMessage(cleanContent, "", calls)
             storeGeminiParts(raw, parts)
-            return StreamingResult(cleanContent, "", raw, calls, outputTokensPerSecond(cleanContent, outputTokens, startedAtNanos))
+            return StreamingResult(cleanContent, "", raw, calls, outputTokensPerSecond(cleanContent, outputTokens, startedAtNanos),
+                providerUsage = root.optJSONObject("usageMetadata")?.modelUsage())
         }
     }
 
@@ -2184,14 +2324,41 @@ class OpenAiAgent(
             Log.w(AGENT_TAG, "tool_end conversation=$conversationId name=${call.name} ok=false disabled=true")
             return output
         }
+        val registry = CapabilityRegistry(PluginExtensions.catalog(context))
+        val override = registry.toolOverride(call.name)
+        if (override?.capability?.mode == ContributionMode.Disable) {
+            return ToolExecution("Tool disabled by ${override.plugin.name}")
+                .toToolOutputJson(call.name, ok = false)
+        }
+        val plugin = override ?: registry.find(CapabilityKind.Tool, call.name)
+        val pluginsAllowed = !skipApproval && !deviceBridge && !floatingBridge && !isSubAgentConversation(conversationId)
+        val operations = if (pluginsAllowed) PluginOperations(context, registry) else null
+        val eventData = JSONObject().put("conversationId", conversationId).put("tool", call.name)
+        var started = false
         return runCatching {
+            if (plugin != null && !pluginsAllowed) {
+                return@runCatching ToolExecution("ERROR: FOREGROUND_CONFIRMATION_REQUIRED", ok = false)
+            }
+            if (override != null) {
+                val visible = toolDefinitionsFor(conversationId)
+                check((0 until visible.length()).any {
+                    visible.getJSONObject(it).optJSONObject("function")?.optString("name") == call.name
+                }) { "Unknown or unavailable tool: ${call.name}" }
+            }
             if (skipApproval && call.name == "send_email") {
                 return@runCatching ToolExecution(
                     "ERROR: FOREGROUND_CONFIRMATION_REQUIRED\nSMTP sending is unavailable through approval-bypassing entry points. Ask the user to send from a foreground chat and approve the exact message.",
                     ok = false,
                 )
             }
-            val approval = if (skipApproval || deviceBridge) null else approvalFor(conversationId, call)
+            val approval = when {
+                plugin != null -> ToolApprovalRequest(
+                    conversationId, call.name, call.rawArguments,
+                    uiText(R.string.plugins_run_tool, "${call.name} · ${plugin.plugin.name}"), uiText(R.string.plugins_trust),
+                )
+                skipApproval || deviceBridge -> null
+                else -> approvalFor(conversationId, call)
+            }
             if (approval != null) {
                 val decision = approvalHandler(approval)
                 if (!decision.approved) {
@@ -2206,7 +2373,14 @@ class OpenAiAgent(
                 }
             }
             onStatus(runningToolStatus(call))
+            started = true
+            val cancelledBy = operations?.before(TOOL_OPERATION, eventData)
+            check(cancelledBy == null) { uiText(R.string.plugins_tool_cancelled, cancelledBy.orEmpty()) }
             withWorkspaceMutationLease(conversationId, call) {
+                if (plugin != null) {
+                    val reply = PluginExtensions.call(context, plugin, call.name, JSONObject().put("arguments", args))
+                    return@withWorkspaceMutationLease ToolExecution(reply.getString("content"), ok = reply.optBoolean("ok", true))
+                }
                 when (call.name) {
                 "list_directory" -> nativeFileManager.listDirectory(args.optString("path"))
                     .fold({ ToolExecution(it.toAgentText()) }, { throw it })
@@ -2354,6 +2528,7 @@ class OpenAiAgent(
             }
         }.fold(
             onSuccess = {
+                if (started) operations?.after(TOOL_OPERATION, eventData, if (it.ok) "completed" else "failed")
                 val output = it.toToolOutputJson(call.name, ok = it.ok)
                 Log.d(
                     AGENT_TAG,
@@ -2363,6 +2538,7 @@ class OpenAiAgent(
             },
             onFailure = {
                 if (it is CancellationException) throw it
+                if (started) operations?.after(TOOL_OPERATION, eventData, "failed")
                 val correctionHint = if (call.name in FILE_TEXT_ARGUMENT_TOOLS) {
                     """
 
@@ -2375,7 +2551,7 @@ class OpenAiAgent(
                     ""
                 }
                 val output = ToolExecution(
-                    "ERROR: ${it.message}\narguments: ${call.rawArguments}" +
+                    "ERROR: ${if (it is PluginFailure) uiText(it.id, *it.arguments) else it.message}\narguments: ${call.rawArguments}" +
                         correctionHint.takeIf { hint -> hint.isNotBlank() }?.let { hint -> "\n$hint" }.orEmpty(),
                 ).toToolOutputJson(call.name, ok = false)
                 Log.w(
@@ -2569,6 +2745,7 @@ class OpenAiAgent(
     ): String {
 
         require(model.isNotBlank()) { "视觉补充模型不能为空" }
+        require(!profile.usesPluginProtocol) { "Plugin chat protocols do not provide a vision supplement endpoint." }
         val openAiParts = JSONArray().put(JSONObject().put("type", "text").put("text", userInstruction))
         attachments.forEach { attachment ->
             val dataUrl = attachment.dataUrl.takeIf { it.isNotBlank() }
@@ -4299,6 +4476,7 @@ class OpenAiAgent(
         termuxExecutor,
         systemCommandExecutor,
         prootCommandExecutor::isAvailable,
+        { PluginExtensions.catalog(context) },
     )
 
     private fun toolDefinitions(allowSubAgents: Boolean = false): JSONArray =

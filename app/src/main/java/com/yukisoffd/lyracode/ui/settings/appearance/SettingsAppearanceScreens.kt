@@ -30,11 +30,15 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.Button
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -65,6 +69,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
@@ -75,6 +80,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import com.yukisoffd.lyracode.data.AppSettings
 import com.yukisoffd.lyracode.data.FontLibraryItem
+import com.yukisoffd.lyracode.plugins.CapabilityRegistry
+import com.yukisoffd.lyracode.plugins.LocalPluginExtensions
+import com.yukisoffd.lyracode.plugins.PluginExtensions
 import com.yukisoffd.lyracode.ssh.TerminalPalette
 import kotlinx.coroutines.launch
 import java.util.Locale
@@ -88,8 +96,7 @@ internal fun ThemeSettings(
     themeMode: String,
     dynamicColorEnabled: Boolean,
     onDynamicColorChange: (Boolean) -> Unit,
-    predictiveBackEnabled: Boolean,
-    onPredictiveBackChange: (Boolean) -> Unit,
+    onOpenPredictiveBackSettings: () -> Unit,
     refreshRateMode: String,
     onRefreshRateModeChange: (String) -> Unit,
     fontScaleMode: String,
@@ -115,20 +122,7 @@ internal fun ThemeSettings(
             Switch(checked = dynamicColorEnabled, onCheckedChange = onDynamicColorChange)
         }
         KimiDivider()
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(
-                Icons.Default.Gesture,
-                contentDescription = null,
-                modifier = Modifier.width(36.dp).size(24.dp),
-                tint = MaterialTheme.colorScheme.primary,
-            )
-            Text(
-                stringResource(R.string.predictive_back_title),
-                modifier = Modifier.weight(1f),
-                style = MaterialTheme.typography.titleMedium,
-            )
-            Switch(checked = predictiveBackEnabled, onCheckedChange = onPredictiveBackChange)
-        }
+        KimiMenuRow(Icons.Default.Gesture, stringResource(R.string.predictive_back_title), onClick = onOpenPredictiveBackSettings)
         KimiDivider()
         KimiMenuRow(Icons.Default.Palette, uiText(R.string.title_theme_mode), if (settings.customThemeColorEnabled) uiText(R.string.custom_theme_color_value, settings.customThemeColor) else themeName(themeMode), onClick = onOpenThemeModeSettings)
         KimiDivider()
@@ -158,6 +152,54 @@ internal fun ThemeSettings(
             if (hasBackground) uiText(R.string.background_set) else uiText(R.string.background_solid),
             onClick = onOpenChatBackgroundSettings,
         )
+    }
+}
+
+@Composable
+internal fun PredictiveBackSettings(
+    enabled: Boolean,
+    onEnabledChange: (Boolean) -> Unit,
+    onStyleChange: (PredictiveBackStyle) -> Unit,
+) {
+    val selectedStyle = LocalPredictiveBackStyle.current
+    KimiCardBox {
+        Row(
+            Modifier.toggleable(value = enabled, role = Role.Switch, onValueChange = onEnabledChange),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                stringResource(R.string.predictive_back_title),
+                modifier = Modifier.weight(1f),
+                style = MaterialTheme.typography.titleMedium,
+            )
+            Switch(checked = enabled, onCheckedChange = null)
+        }
+    }
+    KimiSectionLabel(stringResource(R.string.predictive_back_style))
+    KimiCardBox {
+        Column(Modifier.selectableGroup()) {
+            PredictiveBackStyle.entries.forEach { style ->
+                val (title, description) = when (style) {
+                    PredictiveBackStyle.SYSTEM -> R.string.predictive_back_single_direction to R.string.predictive_back_single_direction_desc
+                    PredictiveBackStyle.FOLLOW_EDGE -> R.string.predictive_back_follow_edge to R.string.predictive_back_follow_edge_desc
+                }
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(MaterialTheme.shapes.medium)
+                        .selectable(selected = selectedStyle == style, role = Role.RadioButton, onClick = { onStyleChange(style) })
+                        .padding(vertical = 12.dp, horizontal = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(stringResource(title), style = MaterialTheme.typography.titleMedium)
+                        Text(stringResource(description), style = MaterialTheme.typography.bodyMedium, color = KimiMuted)
+                    }
+                    RadioButton(selected = selectedStyle == style, onClick = null)
+                }
+            }
+        }
     }
 }
 
@@ -518,6 +560,9 @@ internal fun LanguageSettings(
     languageMode: String,
     onLanguageModeChange: (String) -> Unit,
 ) {
+    val extensions = LocalPluginExtensions.current
+    val pluginLanguages = remember(extensions) { CapabilityRegistry(extensions).languages }
+    val locale = LocalContext.current.resources.configuration.locales[0] ?: Locale.getDefault()
     KimiCardBox {
         Text(uiText(R.string.detail_language), style = MaterialTheme.typography.titleMedium)
         Text(
@@ -533,6 +578,10 @@ internal fun LanguageSettings(
         LanguageOptionRow(uiText(R.string.language_autonym_traditional_chinese), uiText(R.string.ui_traditional_chinese), AppSettings.LANGUAGE_ZH_TW, languageMode, onLanguageModeChange)
         KimiDivider()
         LanguageOptionRow(uiText(R.string.language_autonym_english), uiText(R.string.ui_english), AppSettings.LANGUAGE_EN, languageMode, onLanguageModeChange)
+        for (language in pluginLanguages) {
+            KimiDivider()
+            LanguageOptionRow(language.label.resolve(locale), language.locale, language.locale, languageMode, onLanguageModeChange)
+        }
     }
 }
 
@@ -996,7 +1045,9 @@ internal fun languageName(mode: String): String = when (AppSettings.normalizeLan
     AppSettings.LANGUAGE_ZH_CN -> uiText(R.string.ui_simplified_chinese)
     AppSettings.LANGUAGE_ZH_TW -> uiText(R.string.ui_traditional_chinese)
     AppSettings.LANGUAGE_EN -> uiText(R.string.ui_english)
-    else -> uiText(R.string.theme_name_system)
+    AppSettings.LANGUAGE_SYSTEM -> uiText(R.string.theme_name_system)
+    else -> PluginExtensions.registry.translations(AppSettings.normalizeLanguageMode(mode)).firstOrNull()?.label
+        ?.resolve(Locale.forLanguageTag(mode)) ?: uiText(R.string.ui_english)
 }
 
 internal fun refreshRateName(mode: String): String = when (mode) {
