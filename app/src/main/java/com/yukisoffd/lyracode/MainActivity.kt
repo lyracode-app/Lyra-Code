@@ -80,6 +80,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
@@ -217,7 +220,9 @@ import kotlin.math.max
 import kotlin.math.abs
 import android.graphics.Canvas as AndroidCanvas
 
-class MainActivity : ComponentActivity() {
+open class MainActivity : ComponentActivity() {
+    private var appearanceRefresh by mutableIntStateOf(0)
+    private var attachedLanguageMode: String? = null
     private var webAccessManager: com.yukisoffd.lyracode.webaccess.WebAccessManager? = null
     private var controller: ChatController? = null
     internal var chatRuntime: ChatRuntime? = null
@@ -234,13 +239,18 @@ class MainActivity : ComponentActivity() {
 
     override fun attachBaseContext(newBase: Context) {
         val languageMode = AppSettings(newBase).languageMode
+        attachedLanguageMode = languageMode
         super.attachBaseContext(newBase.localizedContext(languageMode))
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        setTheme(AppIcon.fromId(AppSettings(this).appIconId).splashTheme)
+        val pageWindow = this as? AppPageActivity
+        if (pageWindow == null) setTheme(AppIcon.fromId(AppSettings(this).appIconId).splashTheme)
         super.onCreate(savedInstanceState)
-        AppIconManager.onActivityCreated(this, restoringActivity = savedInstanceState != null)
+        if (pageWindow?.replacingLocalPage == true && Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            overrideActivityTransition(OVERRIDE_TRANSITION_OPEN, 0, 0)
+        }
+        if (pageWindow == null) AppIconManager.onActivityCreated(this, restoringActivity = savedInstanceState != null)
         enableEdgeToEdge()
         if (!FirstUseConsentStore(this).isAccepted) {
             AppStrings.initialize(this)
@@ -264,17 +274,18 @@ class MainActivity : ComponentActivity() {
             return
         }
         UpdateManifestEasterEggRuntime.initialize(this)
-        if (savedInstanceState == null) UpdateManifestEasterEggRuntime.beginFreshAppTask()
+        if (pageWindow == null && savedInstanceState == null) UpdateManifestEasterEggRuntime.beginFreshAppTask()
         enableAndroid17CompatibilityDiagnostics()
         val settings = AppSettings(this)
         val startupLanguage = settings.languageMode
         val startupTranslations = PluginExtensions.registry.translations(startupLanguage)
-        publishPluginLauncherShortcut(this)
+        if (pageWindow == null) publishPluginLauncherShortcut(this)
         val compatibilityPreferences = getSharedPreferences(COMPATIBILITY_PREFERENCES, MODE_PRIVATE)
         AppStrings.initialize(this)
-        if (savedInstanceState == null) settings.clearChatInputDrafts()
+        if (pageWindow == null && savedInstanceState == null) settings.clearChatInputDrafts()
         val runtime = ChatRuntime.get(applicationContext)
-        runtime.attach(this)
+        val owner = if (pageWindow != null) runtime.attachedActivity() else null
+        if (owner == null) runtime.attach(this)
         chatRuntime = runtime
         val auditLogStore = runtime.auditLogStore
         val workspaceManager = runtime.workspaceManager
@@ -297,25 +308,23 @@ class MainActivity : ComponentActivity() {
         if (Android17Compatibility.hasLocalNetworkAccess(this)) {
             localMcpServerManager.syncWithSettings()
         }
-        val sshTerminalSessionManager = SshTerminalSessionManager(sshExecutor)
-        this.sshTerminalSessionManager = sshTerminalSessionManager
-        val localProotTerminalSessionManager = LocalProotTerminalSessionManager(this) {
-            workspaceManager.termuxRootPath()
-        }
-        this.localProotTerminalSessionManager = localProotTerminalSessionManager
-
-        val webAccessManager = com.yukisoffd.lyracode.webaccess.WebAccessManager(this, settings,
-            com.yukisoffd.lyracode.webaccess.WebAccessBridge(this, settings, chatController, workspaceManager, uploadedFileManager, mcpClientManager))
-        this.webAccessManager = webAccessManager
+        val sshTerminalSessionManager = owner?.sshTerminalSessionManager
+            ?: SshTerminalSessionManager(sshExecutor).also { this.sshTerminalSessionManager = it }
+        val localProotTerminalSessionManager = owner?.localProotTerminalSessionManager
+            ?: LocalProotTerminalSessionManager(this) { workspaceManager.termuxRootPath() }
+                .also { this.localProotTerminalSessionManager = it }
+        val webAccessManager = owner?.webAccessManager
+            ?: com.yukisoffd.lyracode.webaccess.WebAccessManager(this, settings,
+                com.yukisoffd.lyracode.webaccess.WebAccessBridge(this, settings, chatController, workspaceManager, uploadedFileManager, mcpClientManager))
+                .also { this.webAccessManager = it }
 
         setContent {
-            var themeMode by remember { mutableStateOf(settings.themeMode) }
-            var dynamicColorEnabled by remember { mutableStateOf(settings.dynamicColorEnabled) }
-            var predictiveBackEnabled by remember { mutableStateOf(settings.predictiveBackEnabled) }
-            var languageMode by remember { mutableStateOf(settings.languageMode) }
-            var refreshRateMode by remember { mutableStateOf(settings.refreshRateMode) }
-            var fontScaleMode by remember { mutableStateOf(settings.fontScaleMode) }
-            var customFontScale by remember { mutableStateOf(settings.customFontScale) }
+            var themeMode by remember(appearanceRefresh) { mutableStateOf(settings.themeMode) }
+            var dynamicColorEnabled by remember(appearanceRefresh) { mutableStateOf(settings.dynamicColorEnabled) }
+            var languageMode by remember(appearanceRefresh) { mutableStateOf(settings.languageMode) }
+            var refreshRateMode by remember(appearanceRefresh) { mutableStateOf(settings.refreshRateMode) }
+            var fontScaleMode by remember(appearanceRefresh) { mutableStateOf(settings.fontScaleMode) }
+            var customFontScale by remember(appearanceRefresh) { mutableStateOf(settings.customFontScale) }
             var wallpaperColorRevision by remember { mutableIntStateOf(0) }
             var showLocalNetworkPermissionRationale by rememberSaveable {
                 mutableStateOf(
@@ -327,6 +336,8 @@ class MainActivity : ComponentActivity() {
             val systemDark = isSystemInDarkTheme()
             val systemFontScale = LocalDensity.current.fontScale
             val settingsRevision = chatController.settingsRevision.intValue
+            var predictiveBackEnabled by remember(appearanceRefresh, settingsRevision) { mutableStateOf(settings.predictiveBackEnabled) }
+            var predictiveBackStyle by remember(appearanceRefresh, settingsRevision) { mutableStateOf(settings.predictiveBackStyle) }
             if (pluginLanguageTag(startupLanguage) != null) {
                 LaunchedEffect(startupLanguage) {
                     PluginExtensions.active.collect { catalog ->
@@ -364,6 +375,7 @@ class MainActivity : ComponentActivity() {
             }.coerceIn(AppSettings.MIN_FONT_SCALE, AppSettings.MAX_FONT_SCALE)
             val darkMode = settings.resolveDarkMode(themeMode, systemDark)
             CompositionLocalProvider(
+                LocalPredictiveBackStyle provides predictiveBackStyle,
                 LocalActivityResultRegistryOwner provides this@MainActivity,
                 LocalOnBackPressedDispatcherOwner provides this@MainActivity,
             ) {
@@ -377,8 +389,12 @@ class MainActivity : ComponentActivity() {
                 ) {
                     val webColors = MaterialTheme.colorScheme
                     androidx.compose.runtime.SideEffect { webAccessManager.updateTheme(darkMode, webColors) }
-                    MainActivityWindow(this@MainActivity) {
-                        PluginContentOutlet("app.shell", page = true) {
+                    MainActivityWindow(this@MainActivity, edgeToEdgeContent = true) {
+                        PluginContentOutlet(
+                            "app.shell",
+                            page = true,
+                            contributionsModifier = Modifier.windowInsetsPadding(mainActivityInsets().only(WindowInsetsSides.Vertical)),
+                        ) {
                             LyraCodeApp(
                                 settings = settings,
                                 auditLogStore = auditLogStore,
@@ -414,6 +430,10 @@ class MainActivity : ComponentActivity() {
                                     predictiveBackEnabled = it
                                     settings.predictiveBackEnabled = it
                                 },
+                                onPredictiveBackStyleChange = {
+                                    settings.predictiveBackStyle = it
+                                    predictiveBackStyle = it
+                                },
                                 languageMode = languageMode,
                                 onLanguageModeChange = {
                                     val normalized = AppSettings.normalizeLanguageMode(it)
@@ -438,6 +458,12 @@ class MainActivity : ComponentActivity() {
                                     customFontScale = it
                                     settings.customFontScale = it
                                 },
+                                windowPage = pageWindow?.page,
+                                windowSettingsDetail = pageWindow?.settingsDetail,
+                                openPageWindow = { page, detail, replacingLocalPage ->
+                                    startActivity(AppPageActivity.intent(this@MainActivity, page, detail, replacingLocalPage))
+                                },
+                                closePageWindow = ::finish,
                             )
                         }
                         if (showLocalNetworkPermissionRationale) {
@@ -500,9 +526,15 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        appearanceRefresh++
+        if (attachedLanguageMode != AppSettings(this).languageMode) recreate()
+    }
+
     override fun onStop() {
         super.onStop()
-        if (!isChangingConfigurations) {
+        if (this !is AppPageActivity && !isChangingConfigurations) {
             AppIconManager.syncSplashTheme(this)
             AppIconManager.applySavedIcon(applicationContext)
         }
@@ -514,7 +546,7 @@ class MainActivity : ComponentActivity() {
         chatRuntime = null
         sshTerminalSessionManager?.close()
         localProotTerminalSessionManager?.close()
-        if (isFinishing && controller != null) {
+        if (this !is AppPageActivity && isFinishing && controller != null) {
             AppSettings(this).clearChatInputDrafts()
         }
         super.onDestroy()

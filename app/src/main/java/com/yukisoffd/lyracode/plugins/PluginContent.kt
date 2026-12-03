@@ -101,6 +101,7 @@ internal fun PluginContentOutlet(
     page: Boolean = false,
     data: (() -> JSONObject)? = null,
     hostActions: Map<String, (JSONObject) -> Unit> = emptyMap(),
+    contributionsModifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
     val extensions = LocalPluginExtensions.current
@@ -117,7 +118,7 @@ internal fun PluginContentOutlet(
         val context = LocalContext.current
         BackHandler { context.startActivity(PluginManagerActivity.managementIntent(context)) }
     }
-    Column(if (page) Modifier.fillMaxSize() else Modifier.fillMaxWidth()) {
+    Column(contributionsModifier.then(if (page) Modifier.fillMaxSize() else Modifier.fillMaxWidth())) {
         if (replacement == null) {
             if (page) Box(Modifier.weight(1f)) { content() } else content()
         }

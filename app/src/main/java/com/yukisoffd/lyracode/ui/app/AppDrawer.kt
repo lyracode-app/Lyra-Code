@@ -34,18 +34,26 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.text.BasicTextField
@@ -55,6 +63,9 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.DismissibleNavigationDrawer
+import androidx.compose.material3.DrawerState
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -63,6 +74,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
@@ -76,9 +88,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -86,10 +101,13 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -105,10 +123,99 @@ import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
 
+@Composable
+internal fun PushingChatDrawer(
+    state: DrawerState,
+    enabled: Boolean,
+    visible: Boolean,
+    onClose: () -> Unit,
+    drawerContent: @Composable () -> Unit,
+    content: @Composable () -> Unit,
+) {
+    val darkTheme = LocalDarkTheme.current
+    val drawerColor = chatDrawerColor()
+    BoxWithConstraints(
+        Modifier.fillMaxSize().clipToBounds().background(drawerColor),
+    ) {
+        val drawerWidth = maxWidth * 0.86f
+        val drawerWidthPx = with(LocalDensity.current) { drawerWidth.roundToPx() }
+        fun drawerShift(): Float {
+            val offset = state.currentOffset
+            return if (offset.isFinite()) (drawerWidthPx + offset).coerceAtLeast(0f) else 0f
+        }
+        fun progress(): Float {
+            return if (enabled && drawerWidthPx > 0) (drawerShift() / drawerWidthPx).coerceAtMost(1f) else 0f
+        }
+        DismissibleNavigationDrawer(
+            drawerState = state,
+            gesturesEnabled = enabled,
+            drawerContent = {
+                Box(
+                    Modifier
+                        .width(drawerWidth)
+                        .fillMaxHeight()
+                        .windowInsetsPadding(mainActivityInsets().only(WindowInsetsSides.Top)),
+                ) {
+                    if (enabled) CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onBackground) {
+                        drawerContent()
+                    }
+                }
+            },
+        ) {
+            Box(
+                Modifier.fillMaxSize().offset {
+                    // The selected page starts at the window edge even if the drawer is settling.
+                    IntOffset(if (enabled) 0 else -drawerShift().roundToInt(), 0)
+                }.graphicsLayer {
+                    val radius = 24.dp * progress()
+                    if (radius > 0.dp) {
+                        shape = RoundedCornerShape(topStart = radius, bottomStart = radius)
+                        clip = true
+                    } else {
+                        clip = false
+                    }
+                },
+            ) {
+                Box(
+                    Modifier.fillMaxSize()
+                        .background(MaterialTheme.colorScheme.background)
+                        .windowInsetsPadding(mainActivityInsets().only(if (enabled) WindowInsetsSides.Bottom else WindowInsetsSides.Vertical))
+                        .then(if (visible) Modifier.clearAndSetSemantics { } else Modifier),
+                ) {
+                    content()
+                }
+                if (enabled) {
+                    val closeLabel = uiText(R.string.cd_close_drawer)
+                    Box(
+                        Modifier.matchParentSize()
+                            .drawBehind {
+                                val scrim = if (darkTheme) Color(0xFF434343) else Color.Black
+                                val opacity = if (darkTheme) 0.42f else 0.20f
+                                drawRect(scrim.copy(alpha = opacity * progress()))
+                            }
+                            .then(
+                                if (visible) Modifier.clickable(
+                                    interactionSource = null,
+                                    indication = null,
+                                    onClickLabel = closeLabel,
+                                    onClick = onClose,
+                                ) else Modifier,
+                            ),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun chatDrawerColor() =
+    if (LocalDarkTheme.current) MaterialTheme.colorScheme.surfaceContainerLowest
+    else MaterialTheme.colorScheme.surfaceContainerLow
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 internal fun KimiDrawerContent(
-    settings: AppSettings,
     pages: List<String>,
     selectedPage: Int,
     languageMode: String,
@@ -116,13 +223,12 @@ internal fun KimiDrawerContent(
     nickname: String,
     avatarPath: String?,
     keyboardAvoidanceOffsetPx: Int,
-    onProfileChanged: (String, String?) -> Unit,
-    onOpenAccounts: (String) -> Unit,
+    onOpenSettings: () -> Unit,
     onSelectPage: (Int) -> Unit,
-    onNewConversation: () -> Unit,
     onCreateProject: () -> Unit,
     onNewProjectConversation: (Long) -> Unit,
     onSelectConversation: (Long) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
     val conversationSnapshot = controller.conversations.toList()
@@ -220,7 +326,6 @@ internal fun KimiDrawerContent(
             if (projectMatches || matchingConversations.isNotEmpty()) project to matchingConversations else null
         }
     }
-    var editingProfile by rememberSaveable { mutableStateOf(false) }
     actionConversation?.let { conversation ->
         HistoryConversationActionsDialog(
             conversation = conversation,
@@ -272,41 +377,37 @@ internal fun KimiDrawerContent(
             },
         )
     }
-    if (editingProfile) {
-        ProfileEditDialog(
-            settings = settings,
-            onOpenAccounts = { channel -> editingProfile = false; onOpenAccounts(channel) },
-            nickname = nickname,
-            avatarPath = avatarPath,
-            onDismiss = { editingProfile = false },
-            onSaved = { newNickname, newAvatarPath ->
-                onProfileChanged(newNickname, newAvatarPath)
-                editingProfile = false
-            },
-        )
+    val listState = rememberLazyListState()
+    val drawerColor = chatDrawerColor()
+    val bottomInset = mainActivityInsets().only(WindowInsetsSides.Bottom)
+    val capsuleBottomPadding = with(LocalDensity.current) {
+        maxOf(24.dp, bottomInset.getBottom(this).toDp() + 8.dp)
     }
-    Box(Modifier.fillMaxSize()) {
+    Box(modifier.fillMaxSize()) {
         LazyColumn(
             Modifier
                 .fillMaxSize()
-                .padding(horizontal = 14.dp, vertical = 14.dp),
-        ) {
-        item {
-            KimiCardBox {
-                Row(
-                    Modifier
-                        .clip(RoundedCornerShape(18.dp))
-                        .clickable { editingProfile = true },
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    UserAvatar(avatarPath = avatarPath, fallback = nickname.take(1).ifBlank { "L" }, modifier = Modifier.size(64.dp))
-                    Spacer(Modifier.width(14.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(nickname, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                .drawWithCache {
+                    val topFade = Brush.verticalGradient(
+                        listOf(drawerColor, drawerColor.copy(alpha = 0f)),
+                        endY = 20.dp.toPx(),
+                    )
+                    val bottomFade = Brush.verticalGradient(
+                        0f to drawerColor.copy(alpha = 0f),
+                        0.58f to drawerColor.copy(alpha = 0.72f),
+                        1f to drawerColor,
+                        startY = (size.height - (capsuleBottomPadding + 66.dp).toPx()).coerceAtLeast(0f),
+                        endY = size.height,
+                    )
+                    onDrawWithContent {
+                        drawContent()
+                        if (listState.canScrollBackward) drawRect(topFade, size = Size(size.width, 20.dp.toPx()))
+                        drawRect(bottomFade)
                     }
-                }
-            }
-        }
+                },
+            state = listState,
+            contentPadding = PaddingValues(start = 14.dp, top = 4.dp, end = 14.dp, bottom = capsuleBottomPadding + 56.dp),
+        ) {
         item {
             Column(Modifier.padding(top = 10.dp)) {
                 DrawerSectionHeader(
@@ -585,7 +686,32 @@ internal fun KimiDrawerContent(
                 }
             }
         }
-    }
+        }
+        Row(
+            Modifier
+                .align(Alignment.BottomStart)
+                .padding(start = 14.dp, end = 14.dp, bottom = capsuleBottomPadding)
+                .widthIn(max = 220.dp)
+                .clip(KimiPillShape)
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                .clickable(role = Role.Button, onClickLabel = uiText(R.string.title_settings), onClick = onOpenSettings)
+                .padding(start = 6.dp, end = 14.dp, top = 6.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            UserAvatar(
+                avatarPath, nickname.take(1).ifBlank { "L" }, Modifier.size(36.dp),
+                fallbackStyle = MaterialTheme.typography.titleMedium,
+            )
+            Text(
+                nickname,
+                modifier = Modifier.weight(1f, fill = false),
+                style = MaterialTheme.typography.titleSmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Icon(Icons.Default.Settings, contentDescription = null, modifier = Modifier.size(18.dp))
+        }
     }
 }
 
@@ -708,7 +834,6 @@ private fun functionPageIcon(index: Int): ImageVector = when (index) {
     4 -> Icons.Default.BarChart
     5 -> Icons.Default.TaskAlt
     6 -> Icons.Default.Inventory2
-    7 -> Icons.Default.Settings
     else -> Icons.Default.Info
 }
 
@@ -893,7 +1018,12 @@ internal fun CapsuleTextField(
 }
 
 @Composable
-internal fun UserAvatar(avatarPath: String?, fallback: String, modifier: Modifier = Modifier) {
+internal fun UserAvatar(
+    avatarPath: String?,
+    fallback: String,
+    modifier: Modifier = Modifier,
+    fallbackStyle: TextStyle = MaterialTheme.typography.headlineMedium,
+) {
     val bitmap = remember(avatarPath) {
         avatarPath?.let { runCatching { BitmapFactory.decodeFile(it) }.getOrNull() }
     }
@@ -911,7 +1041,7 @@ internal fun UserAvatar(avatarPath: String?, fallback: String, modifier: Modifie
                 contentScale = ContentScale.Crop,
             )
         } else {
-            Text(fallback, color = Color(0xFF121212), style = MaterialTheme.typography.headlineMedium)
+            Text(fallback, color = Color(0xFF121212), style = fallbackStyle)
         }
     }
 }

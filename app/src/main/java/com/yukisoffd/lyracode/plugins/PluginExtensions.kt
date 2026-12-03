@@ -125,27 +125,51 @@ internal object PluginExtensions {
     var registry = CapabilityRegistry(emptyList())
         private set
     private var lastCatalogJson: String? = null
+    private val catalogRead = Any()
 
     fun uri(context: Context): Uri = Uri.parse("content://${context.packageName}.plugin-extensions")
 
-    @Synchronized
     fun catalog(context: Context): List<PluginExtension> {
+        // Do not queue behind an old Binder request while the plugin process is being stopped.
+        synchronized(this) {
+            if (PluginRecovery.blocksAll(context, PluginRecovery.generation(context))) {
+                lastCatalogJson = "[]"
+                registry = CapabilityRegistry(emptyList())
+                current.value = emptyList()
+                return emptyList()
+            }
+        }
+        return synchronized(catalogRead) { refreshCatalog(context) }
+    }
+
+    private fun refreshCatalog(context: Context): List<PluginExtension> {
         try {
+            val generation = PluginRecovery.generation(context)
+            if (PluginRecovery.blocksAll(context, generation)) return emptyList()
             val entries = readCatalog(context)
             val json = entries.toString()
-            if (json != lastCatalogJson) {
+            val previous = synchronized(this) {
+                if (json == lastCatalogJson) return current.value.orEmpty()
+                current.value.orEmpty()
+            }
+            if (generation == PluginRecovery.generation(context)) {
                 val extensions = List(entries.length()) { i ->
                     val item = entries.getJSONObject(i)
                     val id = item.getString("id")
                     val revision = item.getString("revision")
                     val version = item.getLong("versionCode")
-                    current.value?.find { it.id == id && it.revision == revision && it.versionCode == version }
+                    previous.find { it.id == id && it.revision == revision && it.versionCode == version }
                         ?: PluginExtension(id, item.getString("name"), item.getJSONObject("manifest"), version, revision,
                             item.optString("apkPath").takeIf { it.isNotEmpty() }?.let(::File))
                 }
-                lastCatalogJson = json
-                registry = CapabilityRegistry(extensions)
-                current.value = extensions
+                val next = CapabilityRegistry(extensions)
+                synchronized(this) {
+                    if (generation == PluginRecovery.generation(context)) {
+                        lastCatalogJson = json
+                        registry = next
+                        current.value = extensions
+                    }
+                }
             }
         } catch (e: Exception) {
             Log.w("LyraPlugins", "Could not read plugin extensions", e)
@@ -173,8 +197,17 @@ internal object PluginExtensions {
         }
     }
 
-    suspend fun call(context: Context, binding: CapabilityBinding, target: String, request: JSONObject): JSONObject =
-        JSONObject(invoke(context, "capability", target, binding.address.toJson().put("request", request)))
+    suspend fun call(context: Context, binding: CapabilityBinding, target: String, request: JSONObject): JSONObject {
+        val generation = PluginRecovery.generation(context)
+        if (!PluginRecovery.allows(context, generation, binding.plugin.id)) {
+            throw PluginFailure(R.string.plugins_error_disabled, binding.plugin.id)
+        }
+        val result = invoke(context, "capability", target, binding.address.toJson().put("request", request))
+        if (PluginRecovery.generation(context) != generation) {
+            throw PluginFailure(R.string.plugins_error_disabled, binding.plugin.id)
+        }
+        return JSONObject(result)
+    }
 
     private suspend fun invoke(context: Context, method: String, name: String, args: JSONObject): String =
         withContext(Dispatchers.IO) {

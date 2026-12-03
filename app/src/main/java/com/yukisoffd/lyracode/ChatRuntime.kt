@@ -38,6 +38,7 @@ internal class ProcessRuntimeOwner<R : Any, T : Any> {
         if (owner?.get() === value) owner = null
     }
     fun isAttached(value: T): Boolean = owner?.get() === value
+    fun attachedOwner(): T? = owner?.get()
 }
 
 internal class ChatRuntime private constructor(context: Context) {
@@ -90,6 +91,7 @@ internal class ChatRuntime private constructor(context: Context) {
     }
 
     internal fun isAttached(activity: MainActivity): Boolean = runtimeHolder.isAttached(activity)
+    internal fun attachedActivity(): MainActivity? = runtimeHolder.attachedOwner()
 
     companion object {
         private val runtimeHolder = ProcessRuntimeOwner<ChatRuntime, MainActivity>()

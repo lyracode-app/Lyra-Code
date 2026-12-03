@@ -24,6 +24,9 @@
     <string name="plugins_usage_estimate">(estimated)</string>
     <string name="plugins_tool_cancelled">Tool execution cancelled by %1$s.</string>
     <string name="plugins_shortcut">Manage plugins</string>
+    <string name="plugins_disable_all">Disable all plugins</string>
+    <string name="plugins_disable_all_done">All plugins disabled. Manage or uninstall them in Settings.</string>
+    <string name="plugins_disable_all_failed">Could not disable all plugins.</string>
     <string name="plugins_api_missing">The manifest must declare plugin API %1$s.</string>
     <string name="plugins_api_needs_newer_host">This plugin requires API %1$s. The host supports API %2$s.</string>
     <string name="plugins_api_not_supported">Plugin API %1$s is unsupported. The host accepts API %2$s.</string>

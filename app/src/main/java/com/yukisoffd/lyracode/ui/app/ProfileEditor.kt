@@ -85,8 +85,7 @@ internal fun ProfileEditDialog(
     nickname: String,
     avatarPath: String?,
     onDismiss: () -> Unit,
-    onSaved: (String, String?) -> Unit,
-    onOpenAccounts: (String) -> Unit,
+    onSaved: () -> Unit,
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
@@ -173,8 +172,6 @@ internal fun ProfileEditDialog(
                     Text(context.getString(R.string.label_vertical_position), color = KimiMuted, style = MaterialTheme.typography.labelMedium)
                     Slider(value = offsetY, onValueChange = { offsetY = it }, valueRange = -1f..1f)
                 }
-                KimiSectionLabel(context.getString(R.string.third_party_accounts))
-                ThirdPartyAccountChannels(onOpenAccounts)
             }
         },
         confirmButton = {
@@ -183,7 +180,7 @@ internal fun ProfileEditDialog(
                     val newAvatarPath = selectedUri?.let { saveCroppedAvatar(context, it, zoom, offsetX, offsetY) } ?: avatarPath
                     settings.userNickname = draftName
                     settings.userAvatarPath = newAvatarPath
-                    onSaved(settings.userNickname, newAvatarPath)
+                    onSaved()
                 },
             ) { Text(context.getString(R.string.action_save)) }
         },

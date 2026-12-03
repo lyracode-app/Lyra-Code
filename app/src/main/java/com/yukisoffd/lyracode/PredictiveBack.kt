@@ -8,6 +8,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -22,6 +23,17 @@ import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
+internal enum class PredictiveBackStyle(val id: String) {
+    SYSTEM("single_direction"),
+    FOLLOW_EDGE("follow_edge");
+
+    companion object {
+        fun fromId(id: String?) = entries.firstOrNull { it.id == id } ?: FOLLOW_EDGE
+    }
+}
+
+internal val LocalPredictiveBackStyle = compositionLocalOf { PredictiveBackStyle.FOLLOW_EDGE }
+
 @Stable
 internal class PredictiveBackGestureState {
     var progress by mutableFloatStateOf(0f)
@@ -29,7 +41,11 @@ internal class PredictiveBackGestureState {
     private var swipeEdge by mutableIntStateOf(BackEventCompat.EDGE_LEFT)
 
     val direction: Float
-        get() = if (swipeEdge == BackEventCompat.EDGE_RIGHT) -1f else 1f
+        get() = if (swipeEdge == BackEventCompat.EDGE_RIGHT) {
+            -1f
+        } else {
+            1f
+        }
 
     val isInProgress: Boolean
         get() = progress > 0f

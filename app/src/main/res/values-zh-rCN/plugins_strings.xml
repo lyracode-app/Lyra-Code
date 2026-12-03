@@ -24,6 +24,9 @@
     <string name="plugins_usage_estimate">（估算）</string>
     <string name="plugins_tool_cancelled">%1$s 已取消本次工具执行。</string>
     <string name="plugins_shortcut">管理插件</string>
+    <string name="plugins_disable_all">禁用所有插件</string>
+    <string name="plugins_disable_all_done">所有插件已禁用。可前往设置管理或卸载插件。</string>
+    <string name="plugins_disable_all_failed">无法禁用所有插件。</string>
     <string name="plugins_api_missing">清单必须声明插件 API %1$s。</string>
     <string name="plugins_api_needs_newer_host">此插件需要 API %1$s，当前应用支持 API %2$s。</string>
     <string name="plugins_api_not_supported">不支持插件 API %1$s，当前应用只接受 API %2$s。</string>

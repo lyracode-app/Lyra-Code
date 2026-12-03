@@ -112,12 +112,30 @@ internal fun ProfileSettingsSummary(
     settings: AppSettings,
     onOpenAccounts: (String) -> Unit,
 ) {
-    KimiCardBox {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            UserAvatar(settings.userAvatarPath, settings.userNickname.take(1).ifBlank { "L" }, Modifier.size(56.dp))
+    var editing by rememberSaveable { mutableStateOf(false) }
+    var profileRevision by remember { mutableIntStateOf(0) }
+    val nickname = remember(profileRevision) { settings.userNickname }
+    val avatarPath = remember(profileRevision) { settings.userAvatarPath }
+    if (editing) {
+        ProfileEditDialog(
+            settings = settings,
+            nickname = nickname,
+            avatarPath = avatarPath,
+            onDismiss = { editing = false },
+            onSaved = {
+                profileRevision++
+                editing = false
+            },
+        )
+    }
+    KimiCardBox(Modifier.clip(KimiCardShape).clickable { editing = true }) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            key(profileRevision) {
+                UserAvatar(avatarPath, nickname.take(1).ifBlank { "L" }, Modifier.size(56.dp))
+            }
             Spacer(Modifier.width(12.dp))
-            Column {
-                Text(settings.userNickname.ifBlank { uiText(R.string.default_user_name) }, style = MaterialTheme.typography.titleMedium)
+            Column(Modifier.weight(1f)) {
+                Text(nickname, style = MaterialTheme.typography.titleMedium)
                 Text(uiText(R.string.profile_hint), color = KimiMuted, style = MaterialTheme.typography.bodySmall)
             }
         }
@@ -663,14 +681,15 @@ internal fun ModelServiceSettings(
         showProviderPicker -> 1
         else -> 0
     }
+    val customPredictiveBack = predictiveBackEnabled && LocalPredictiveBackStyle.current == PredictiveBackStyle.FOLLOW_EDGE
     val predictiveBackState = rememberPredictiveBackGestureState(
-        enabled = predictiveBackEnabled && modelNestedPageActive,
+        enabled = customPredictiveBack && modelNestedPageActive,
         onBack = {
             skipNextModelTransition = true
             navigateBackWithinModel()
         },
     )
-    BackHandler(enabled = !predictiveBackEnabled && modelNestedPageActive) {
+    BackHandler(enabled = !customPredictiveBack && modelNestedPageActive) {
         navigateBackWithinModel()
     }
     LaunchedEffect(externalBackRequest) {

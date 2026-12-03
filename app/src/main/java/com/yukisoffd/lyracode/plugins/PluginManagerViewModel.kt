@@ -53,7 +53,10 @@ internal class PluginManagerViewModel(private val app: Application) : AndroidVie
 
     private fun refreshPlugins() {
         if (!PluginManager.isInitialized) return
-        plugins = PluginManager.getAllInstallPlugins().sortedBy { it.name }
+        val generation = PluginRecovery.generation(app)
+        plugins = PluginManager.getAllInstallPlugins().map {
+            if (it.enabled && !PluginRecovery.allows(app, generation, it.id)) it.copy(enabled = false) else it
+        }.sortedBy { it.name }
         val openInfo = opened?.first ?: return
         if (plugins.none { it.enabled && it.id == openInfo.id && it.versionCode == openInfo.versionCode }) opened = null
     }
@@ -88,7 +91,7 @@ internal class PluginManagerViewModel(private val app: Application) : AndroidVie
     }
 
     @Suppress("DEPRECATION")
-    fun install(uri: Uri, debugReload: Boolean = false) = perform(changesCatalog = true) {
+    fun install(uri: Uri, debugReload: Boolean = false, generation: String? = PluginRecovery.generation(app)) = perform(changesCatalog = true) {
         val apk = File.createTempFile("combo-", ".apk", app.cacheDir)
         try {
             val input = app.contentResolver.openInputStream(uri) ?: throw PluginFailure(R.string.plugins_error_read_apk)
@@ -120,6 +123,7 @@ internal class PluginManagerViewModel(private val app: Application) : AndroidVie
                             throw PluginFailure(R.string.plugins_error_install)
                         }
                         is InstallResult.Success -> {
+                            if (installed == null) PluginRecovery.allow(app, generation, id)
                             PluginRuntime.invalidate()
                             if (wasLoaded && !PluginManager.launchPlugin(id)) {
                                 val restored = backup != null &&
@@ -158,14 +162,19 @@ internal class PluginManagerViewModel(private val app: Application) : AndroidVie
         withContext(Dispatchers.Main.immediate) { diagnostics = detail }
     }
 
-    fun setEnabled(plugin: PluginInfo, enabled: Boolean) = perform {
-        PluginRuntime.setEnabled(app, plugin.id, enabled)
+    fun setEnabled(plugin: PluginInfo, enabled: Boolean) {
+        val generation = PluginRecovery.generation(app)
+        perform {
+            PluginRuntime.setEnabled(app, plugin.id, enabled) { PluginRecovery.allow(app, generation, plugin.id) }
+        }
     }
 
     fun remove(plugin: PluginInfo) = perform(changesCatalog = true) {
         PluginRuntime.operations.withLock {
-            PluginRuntime.unload(plugin.id)
+            val generation = PluginRecovery.generation(app)
+            if (PluginRecovery.allows(app, generation, plugin.id)) PluginRuntime.unload(plugin.id)
             if (!PluginManager.installerManager.uninstallPlugin(plugin.id)) throw PluginFailure(R.string.plugins_error_uninstall, plugin.id)
+            PluginRecovery.forget(app, generation, plugin.id)
         }
     }
 }

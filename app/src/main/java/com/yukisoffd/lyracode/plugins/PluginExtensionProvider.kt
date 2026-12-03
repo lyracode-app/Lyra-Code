@@ -34,6 +34,7 @@ import kotlin.coroutines.resume
 
 internal object PluginRuntime {
     private val initialization = Mutex()
+    private lateinit var application: Application
     val operations = Mutex()
     private var indexedPlugins = emptyList<PluginInfo>()
     private var index = emptyList<PluginExtension>()
@@ -45,6 +46,7 @@ internal object PluginRuntime {
     }
 
     suspend fun initialize(app: Application) = initialization.withLock {
+        application = app
         if (!PluginManager.isInitialized) {
             PluginManager.initialize(app)
             PluginManager.proxyManager.setHostActivity(BaseHostActivity::class.java)
@@ -54,6 +56,9 @@ internal object PluginRuntime {
     }
 
     private fun checkAvailable(id: String) {
+        if (!PluginRecovery.allows(application, PluginRecovery.generation(application), id)) {
+            throw PluginFailure(R.string.plugins_error_disabled, id)
+        }
         if (PluginManager.getAllInstallPlugins().none { it.enabled && it.id == id }) throw PluginFailure(R.string.plugins_error_disabled, id)
         if (id in activeCalls) throw PluginFailure(R.string.plugins_error_busy, id)
         requireSupported(id)
@@ -77,7 +82,8 @@ internal object PluginRuntime {
         fun state(enabled: Boolean) = context.getString(if (enabled) R.string.plugins_state_yes else R.string.plugins_state_no)
         appendLine(context.getString(R.string.plugins_diagnostic_version, "$LYRA_PLUGIN_API", plugin.versionName, "${plugin.versionCode}"))
         val extension = indexedExtension(plugin.id)
-        appendLine(context.getString(R.string.plugins_diagnostic_state, state(plugin.enabled), state(PluginManager.getPluginInstance(plugin.id) != null)))
+        val enabled = plugin.enabled && PluginRecovery.allows(context, PluginRecovery.generation(context), id)
+        appendLine(context.getString(R.string.plugins_diagnostic_state, state(enabled), state(PluginManager.getPluginInstance(plugin.id) != null)))
         incompatible[plugin.id]?.let { appendLine(context.pluginError(it)) }
         if (extension != null) {
             val active = extensions()
@@ -120,8 +126,12 @@ internal object PluginRuntime {
 
     @Synchronized
     fun extensions(): List<PluginExtension> {
+        val generation = PluginRecovery.generation(application)
+        if (PluginRecovery.blocksAll(application, generation)) return emptyList()
         refreshIndex()
-        return activePluginExtensions(index, indexedPlugins.filter { it.enabled && it.id !in incompatible }.associate { it.id to it.versionCode })
+        return activePluginExtensions(index, indexedPlugins.filter {
+            it.enabled && it.id !in incompatible && PluginRecovery.allows(application, generation, it.id)
+        }.associate { it.id to it.versionCode })
     }
 
     @Synchronized
@@ -173,13 +183,18 @@ internal object PluginRuntime {
         PluginManager.unloadPlugin(id)
     }
 
-    suspend fun setEnabled(app: Application, id: String, enabled: Boolean) {
+    suspend fun setEnabled(app: Application, id: String, enabled: Boolean, allowFromRecovery: (() -> Unit)? = null) {
         operations.withLock {
+            val generation = PluginRecovery.generation(app)
             if (enabled) {
+                if (allowFromRecovery == null && !PluginRecovery.allows(app, generation, id)) {
+                    throw PluginFailure(R.string.plugins_error_disabled, id)
+                }
                 requireSupported(id)
                 checkIdle(id)
             }
             if (!PluginManager.setPluginEnabled(id, enabled)) throw PluginFailure(R.string.plugins_error_state, id)
+            if (enabled) allowFromRecovery?.invoke()
             app.contentResolver.notifyChange(PluginExtensions.uri(app), null)
             if (!enabled && isIdle(id)) unload(id)
         }
@@ -260,7 +275,8 @@ internal object PluginRuntime {
 
         override fun isPluginEnabled(pluginId: String): Boolean {
             checkControl(pluginId)
-            return PluginManager.getAllInstallPlugins().any { it.id == pluginId && it.enabled }
+            return PluginRecovery.allows(app, PluginRecovery.generation(app), pluginId) &&
+                PluginManager.getAllInstallPlugins().any { it.id == pluginId && it.enabled }
         }
 
         override fun setPluginEnabled(pluginId: String, enabled: Boolean) {

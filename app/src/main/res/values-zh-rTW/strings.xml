@@ -750,7 +750,7 @@
     <string name="detail_default">設定</string>
 
     <!-- Profile -->
-    <string name="profile_hint">頭像和暱稱可在側邊欄頂部點選編輯。</string>
+    <string name="profile_hint">點選編輯頭像和暱稱</string>
     <string name="default_user_name">Lyra 使用者</string>
 
 
@@ -796,6 +796,11 @@
     <!-- Theme -->
     <string name="label_dynamic_color">Material You 動態配色</string>
     <string name="predictive_back_title">預測性返回手勢</string>
+    <string name="predictive_back_style">返回動畫樣式</string>
+    <string name="predictive_back_single_direction">Android 系統返回動畫</string>
+    <string name="predictive_back_single_direction_desc">離開頁面視窗時使用系統原生轉場。</string>
+    <string name="predictive_back_follow_edge">雙向返回</string>
+    <string name="predictive_back_follow_edge_desc">從左側滑動時頁面向右移出，從右側滑動時頁面向左移出。</string>
     <string name="menu_theme_mode">主題模式</string>
     <string name="menu_font_size">字型大小</string>
     <string name="menu_refresh_rate">重新整理率</string>
@@ -1426,6 +1431,7 @@
 
     <!-- ==================== AppShell.kt — TopAppBar / Remaining ==================== -->
     <string name="cd_menu">選單</string>
+    <string name="cd_close_drawer">關閉側邊欄</string>
     <string name="date_format_year_month">yyyy年M月</string>
     <!-- Workspace @ picker, tool detail, and streaming output -->
     <string name="workspace_file_picker_title">選擇工作區檔案（可多選）</string>
