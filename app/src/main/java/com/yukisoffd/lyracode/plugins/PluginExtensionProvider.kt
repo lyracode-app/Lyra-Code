@@ -8,7 +8,6 @@ import android.database.Cursor
 import android.net.Uri
 import android.os.Bundle
 import android.util.Log
-import com.combo.core.component.activity.BaseHostActivity
 import com.combo.core.api.IPluginEntryClass
 import com.combo.core.model.PluginInfo
 import com.combo.core.runtime.PluginManager
@@ -49,7 +48,7 @@ internal object PluginRuntime {
         application = app
         if (!PluginManager.isInitialized) {
             PluginManager.initialize(app)
-            PluginManager.proxyManager.setHostActivity(BaseHostActivity::class.java)
+            PluginManager.proxyManager.setHostActivity(PluginHostActivity::class.java)
             PluginManager.setValidationStrategy(ValidationStrategy.UserGrant)
             PluginManager.authorizationManager.setAuthorizationHandler(PluginAuthorization(app))
         }

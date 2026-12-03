@@ -50,6 +50,9 @@ internal class PredictiveBackGestureState {
     val isInProgress: Boolean
         get() = progress > 0f
 
+    val horizontalOffsetFraction: Float
+        get() = progress * (0.65f + 0.35f * progress) * direction
+
     fun update(event: BackEventCompat) {
         val next = event.progress.coerceIn(0f, 1f)
         progress = if (next >= progress) {
@@ -107,8 +110,6 @@ internal fun rememberPredictiveBackGestureState(
 
 internal fun Modifier.predictiveBackTransform(state: PredictiveBackGestureState): Modifier =
     graphicsLayer {
-        val progress = state.progress
-        val visualProgress = progress * (0.65f + 0.35f * progress)
-        translationX = size.width * visualProgress * state.direction
-        shadowElevation = 12.dp.toPx() * progress
+        translationX = size.width * state.horizontalOffsetFraction
+        shadowElevation = 12.dp.toPx() * state.progress
     }

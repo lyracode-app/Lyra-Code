@@ -82,6 +82,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -120,6 +121,7 @@ import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 
@@ -179,7 +181,6 @@ internal fun PushingChatDrawer(
                 Box(
                     Modifier.fillMaxSize()
                         .background(MaterialTheme.colorScheme.background)
-                        .windowInsetsPadding(mainActivityInsets().only(if (enabled) WindowInsetsSides.Bottom else WindowInsetsSides.Vertical))
                         .then(if (visible) Modifier.clearAndSetSemantics { } else Modifier),
                 ) {
                     content()
@@ -378,6 +379,7 @@ internal fun KimiDrawerContent(
         )
     }
     val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
     val drawerColor = chatDrawerColor()
     val bottomInset = mainActivityInsets().only(WindowInsetsSides.Bottom)
     val capsuleBottomPadding = with(LocalDensity.current) {
@@ -690,27 +692,40 @@ internal fun KimiDrawerContent(
         Row(
             Modifier
                 .align(Alignment.BottomStart)
-                .padding(start = 14.dp, end = 14.dp, bottom = capsuleBottomPadding)
-                .widthIn(max = 220.dp)
-                .clip(KimiPillShape)
-                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                .clickable(role = Role.Button, onClickLabel = uiText(R.string.title_settings), onClick = onOpenSettings)
-                .padding(start = 6.dp, end = 14.dp, top = 6.dp, bottom = 6.dp),
+                .padding(start = 14.dp, end = 14.dp, bottom = capsuleBottomPadding),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            UserAvatar(
-                avatarPath, nickname.take(1).ifBlank { "L" }, Modifier.size(36.dp),
-                fallbackStyle = MaterialTheme.typography.titleMedium,
-            )
-            Text(
-                nickname,
-                modifier = Modifier.weight(1f, fill = false),
-                style = MaterialTheme.typography.titleSmall,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Icon(Icons.Default.Settings, contentDescription = null, modifier = Modifier.size(18.dp))
+            Row(
+                Modifier
+                    .weight(1f, fill = false)
+                    .widthIn(max = 220.dp)
+                    .clip(KimiPillShape)
+                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                    .clickable(role = Role.Button, onClickLabel = uiText(R.string.title_settings), onClick = onOpenSettings)
+                    .padding(start = 6.dp, end = 14.dp, top = 6.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                UserAvatar(
+                    avatarPath, nickname.take(1).ifBlank { "L" }, Modifier.size(36.dp),
+                    fallbackStyle = MaterialTheme.typography.titleMedium,
+                )
+                Text(
+                    nickname,
+                    modifier = Modifier.weight(1f, fill = false),
+                    style = MaterialTheme.typography.titleSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Icon(Icons.Default.Settings, contentDescription = null, modifier = Modifier.size(18.dp))
+            }
+            IconButton(
+                onClick = { scope.launch { listState.animateScrollToItem(0) } },
+                modifier = Modifier.size(48.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceContainerHigh),
+            ) {
+                Icon(Icons.Default.ArrowUpward, contentDescription = uiText(R.string.ui_back_to_top))
+            }
         }
     }
 }

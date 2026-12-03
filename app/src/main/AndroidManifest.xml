@@ -61,9 +61,9 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.LyraCode"
         tools:targetApi="31">
-        <activity android:name=".plugins.PluginManagerActivity" android:exported="false"
+        <activity android:name=".plugins.PluginManagerActivity" android:exported="false" android:enableOnBackInvokedCallback="true"
             android:process=":plugins" android:launchMode="singleTop" />
-        <activity android:name=".plugins.PluginSurfaceActivity" android:exported="false"
+        <activity android:name=".plugins.PluginSurfaceActivity" android:exported="false" android:enableOnBackInvokedCallback="true"
             android:process=":plugins" />
         <activity android:name=".plugins.PluginAuthorizationActivity" android:exported="false"
             android:process=":plugins" />
@@ -71,8 +71,8 @@
             android:process=":plugin_recovery"
             android:taskAffinity="" android:excludeFromRecents="true" android:noHistory="true"
             android:theme="@android:style/Theme.NoDisplay" />
-        <activity android:name="com.combo.core.component.activity.BaseHostActivity"
-            android:exported="false" android:process=":plugins" />
+        <activity android:name=".plugins.PluginHostActivity"
+            android:exported="false" android:enableOnBackInvokedCallback="true" android:process=":plugins" />
         <provider android:name=".plugins.PluginExtensionProvider"
             android:authorities="${applicationId}.plugin-extensions"
             android:exported="false" android:process=":plugins" />

@@ -33,7 +33,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -411,7 +413,7 @@ internal fun LyraCodeApp(
             expandedHeight = 56.dp,
             windowInsets = mainActivityInsets().only(WindowInsetsSides.Top),
             colors = TopAppBarDefaults.topAppBarColors(
-                containerColor = MaterialTheme.colorScheme.background,
+                containerColor = if (page == PAGE_CHAT) Color.Transparent else MaterialTheme.colorScheme.background,
                 titleContentColor = MaterialTheme.colorScheme.onBackground,
                 navigationIconContentColor = MaterialTheme.colorScheme.primary,
                 actionIconContentColor = MaterialTheme.colorScheme.primary,
@@ -540,17 +542,24 @@ internal fun LyraCodeApp(
         Box(Modifier.fillMaxSize()) {
             if (pagePredictiveBackState.isInProgress) {
                 Box(Modifier.fillMaxSize()) {
+                    ChatBackdrop(settings, Modifier.matchParentSize(), extendBehindSystemBars = true)
                     Scaffold(
-                        containerColor = MaterialTheme.colorScheme.background,
+                        containerColor = Color.Transparent,
+                        contentWindowInsets = WindowInsets(0, 0, 0, 0),
                         topBar = { renderAppTopBar(PAGE_CHAT) },
                     ) { targetPadding ->
                         Box(Modifier.padding(targetPadding)) {
-                            PluginContentOutlet("app.page.chat", page = true) {
+                            PluginContentOutlet(
+                                "app.page.chat",
+                                page = true,
+                                contributionsModifier = Modifier.windowInsetsPadding(mainActivityInsets().only(WindowInsetsSides.Bottom)),
+                            ) {
                                 ChatScreen(
                                     controller = controller,
                                     settings = settings,
                                     termuxExecutor = termuxExecutor,
                                     keyboardLiftPx = chatKeyboardOffsetPx,
+                                    edgeToEdge = true,
                                 )
                             }
                         }
@@ -566,9 +575,15 @@ internal fun LyraCodeApp(
                     )
                 }
             }
+        if (isChatPage) ChatBackdrop(settings, Modifier.matchParentSize(), extendBehindSystemBars = true)
         Scaffold(
-            modifier = Modifier.predictiveBackTransform(pagePredictiveBackState),
-            containerColor = MaterialTheme.colorScheme.background,
+            modifier = Modifier.predictiveBackTransform(pagePredictiveBackState).then(
+                if (isChatPage) Modifier else Modifier
+                    .background(MaterialTheme.colorScheme.background)
+                    .windowInsetsPadding(mainActivityInsets().only(WindowInsetsSides.Vertical)),
+            ),
+            containerColor = if (isChatPage) Color.Transparent else MaterialTheme.colorScheme.background,
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
             topBar = { renderAppTopBar(safeSelectedPage) },
         ) { padding ->
             Box(
@@ -589,13 +604,19 @@ internal fun LyraCodeApp(
                     },
                     label = "page-transition",
                 ) { page ->
-                    PluginContentOutlet("app.page.${appPages[page].first}", page = true) {
+                    val pluginInsets = if (page == PAGE_CHAT) {
+                        Modifier.windowInsetsPadding(mainActivityInsets().only(WindowInsetsSides.Bottom))
+                    } else Modifier
+                    PluginContentOutlet(
+                        "app.page.${appPages[page].first}", page = true, contributionsModifier = pluginInsets,
+                    ) {
                         when (page) {
                             PAGE_CHAT -> ChatScreen(
                                 controller = controller,
                                 settings = settings,
                                 termuxExecutor = termuxExecutor,
                                 keyboardLiftPx = chatKeyboardOffsetPx,
+                                edgeToEdge = true,
                             )
                             PAGE_FILES -> FileManagerScreen(
                                 controller = controller,

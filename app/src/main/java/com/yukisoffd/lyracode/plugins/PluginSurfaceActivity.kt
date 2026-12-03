@@ -29,6 +29,7 @@ import com.lyracode.plugin.api.LyraPagePlugin
 import com.yukisoffd.lyracode.LyraCodeTheme
 import com.yukisoffd.lyracode.R
 import com.yukisoffd.lyracode.data.AppSettings
+import com.yukisoffd.lyracode.predictiveBackTransform
 import com.yukisoffd.lyracode.resolveDarkMode
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -37,6 +38,8 @@ import org.json.JSONObject
 
 /** Plugin Compose code runs in :plugins even when it supplies an application page. */
 class PluginSurfaceActivity : LocalizedPluginActivity() {
+    override val supportsPageBackAnimation = true
+
     @OptIn(ExperimentalMaterial3Api::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -78,7 +81,9 @@ class PluginSurfaceActivity : LocalizedPluginActivity() {
             }
             val dark = settings.resolveDarkMode(settings.themeMode, isSystemInDarkTheme())
             LyraCodeTheme(dark, settings.dynamicColorEnabled, settings.effectiveFontScale(LocalDensity.current.fontScale), settings, 0, 0) {
+                val back = rememberPluginWindowBack()
                 Scaffold(
+                    modifier = Modifier.predictiveBackTransform(back),
                     topBar = { TopAppBar(title = { Text(opened?.first ?: stringResource(R.string.plugins_title)) },
                         navigationIcon = { TextButton(onClick = ::finish) { Text(stringResource(R.string.cd_back)) } }) },
                 ) { insets ->
@@ -101,6 +106,6 @@ class PluginSurfaceActivity : LocalizedPluginActivity() {
     companion object {
         internal fun intent(context: Context, address: CapabilityAddress, target: String, page: String) =
             Intent(context, PluginSurfaceActivity::class.java).putExtra("capability", address.toJson().toString())
-                .putExtra("target", target).putExtra("page", page).withPluginLanguage(context)
+                .putExtra("target", target).putExtra("page", page).withPluginPagePreferences(context)
     }
 }
