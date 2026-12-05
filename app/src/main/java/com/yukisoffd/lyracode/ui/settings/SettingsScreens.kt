@@ -368,11 +368,9 @@ internal fun SettingsScreen(
                         chatGptSignInFromDetail = false
                         chatGptSignInAccountId = ""
                         detail = "chatgpt_sign_in"
-                    }) { id, signedIn ->
+                    }) { id ->
                         chatGptSelectedAccountId = id
-                        chatGptSignInAccountId = id
-                        chatGptSignInFromDetail = false
-                        detail = if (signedIn) "chatgpt_account" else "chatgpt_sign_in"
+                        detail = "chatgpt_account"
                     }
                     "chatgpt_account" -> ChatGptAccountPage(
                         settings = settings, onServicesChanged = controller::reloadProfiles,

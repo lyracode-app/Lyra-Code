@@ -48,6 +48,7 @@
     <string name="new_api_open_website">访问站点</string>
     <string name="provider_hold_to_reveal_key">按住显示此 API Key，松开隐藏</string>
     <string name="new_api_remember_credentials">记住账密</string>
+    <string name="new_api_remembered_accounts">使用已记住的账密</string>
     <string name="new_api_auto_login">自动登录</string>
     <string name="new_api_saved_login_hint">账密加密保存在本机，下次登录时自动填入。自动登录需要先记住账密；手动退出会关闭自动登录，二步验证仍需手动完成。</string>
     <string name="new_api_secure_storage_unavailable">本机加密存储不可用，仍可登录，但无法记住账密。</string>

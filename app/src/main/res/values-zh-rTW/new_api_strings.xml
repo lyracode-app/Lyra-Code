@@ -48,6 +48,7 @@
     <string name="new_api_open_website">造訪站點</string>
     <string name="provider_hold_to_reveal_key">按住顯示此 API Key，放開隱藏</string>
     <string name="new_api_remember_credentials">記住帳密</string>
+    <string name="new_api_remembered_accounts">使用已記住的帳密</string>
     <string name="new_api_auto_login">自動登入</string>
     <string name="new_api_saved_login_hint">帳密加密儲存在本機，下次登入時自動填入。自動登入需要先記住帳密；手動登出會關閉自動登入，兩步驟驗證仍需手動完成。</string>
     <string name="new_api_secure_storage_unavailable">本機加密儲存無法使用，仍可登入，但無法記住帳密。</string>
