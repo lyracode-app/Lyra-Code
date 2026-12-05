@@ -650,7 +650,7 @@ internal fun SettingsScreen(
             SettingsMenuEntry(Icons.Default.Send, context.getString(R.string.menu_composer), context.getString(R.string.menu_composer_desc), "composer"),
         )
         val generalEntries = listOf(
-            SettingsMenuEntry(Icons.Default.Extension, context.getString(R.string.plugins_title), context.getString(R.string.plugins_description), "plugins"),
+            SettingsMenuEntry(Icons.Default.Extension, context.getString(R.string.plugins_title), context.getString(R.string.plugins_manager_description), "plugins"),
             SettingsMenuEntry(Icons.Default.Construction, context.getString(R.string.menu_agent_tools), context.getString(R.string.menu_agent_tools_desc), "tools"),
             SettingsMenuEntry(Icons.Default.Storage, context.getString(R.string.menu_storage), context.getString(R.string.menu_storage_desc), "storage"),
             SettingsMenuEntry(Icons.Default.Backup, context.getString(R.string.menu_backup), context.getString(R.string.menu_backup_desc), "backup"),

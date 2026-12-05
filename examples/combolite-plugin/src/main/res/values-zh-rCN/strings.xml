@@ -1,5 +1,6 @@
 <resources>
     <string name="app_name">Lyra 插件示例</string>
+    <string name="plugin_description">展示主题、Agent 工具、协议适配和插件页面。</string>
     <string name="counter">ComboLite %1$s · 已点击 %2$d 次</string>
     <string name="demo_instructions">把 Lyra 演示协议的基础 URL 设为 https://example.invalid，并添加模型 demo。</string>
     <string name="display_settings">Android 显示设置</string>

@@ -14,6 +14,7 @@ import com.combo.core.runtime.PluginManager
 import com.combo.core.runtime.ValidationStrategy
 import com.lyracode.plugin.api.LyraCapabilityPlugin
 import com.lyracode.plugin.api.LyraPluginHost
+import com.lyracode.plugin.api.LyraPluginManifest
 import com.yukisoffd.lyracode.R
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
@@ -160,7 +161,7 @@ internal object PluginRuntime {
     }
 
     fun readManifest(file: File): JSONObject = ZipFile(file).use { apk ->
-        val entry = apk.getEntry("assets/lyra-extension.json") ?: throw PluginFailure(R.string.plugins_manifest_missing)
+        val entry = apk.getEntry(LyraPluginManifest.ASSET_PATH) ?: throw PluginFailure(R.string.plugins_manifest_missing)
         require(entry.size in 1..65536) { "Invalid extension manifest size" }
         val bytes = ByteArray(entry.size.toInt())
         java.io.DataInputStream(apk.getInputStream(entry)).use {

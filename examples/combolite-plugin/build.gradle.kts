@@ -10,8 +10,8 @@ android {
         applicationId = "com.lyracode.example.plugin"
         minSdk = 26
         targetSdk = 37
-        versionCode = 5
-        versionName = "3.1"
+        versionCode = 6
+        versionName = "3.2"
     }
     buildFeatures.compose = true
     // Keep plugin resources in a different package from the host (0x7f).

@@ -107,13 +107,11 @@ Builds generate one universal APK by default; release builds enable R8 and resou
 
 ### ComboLite plugins
 
-Open **Settings → Plugins → Import plugin APK** to install a local ComboLite plugin. Plugins run with Lyra Code’s permissions. For a different signing certificate, ComboLite asks for approval before installation. Open the plugin from its card or uninstall it from the same list.
+Open **Settings → Plugins** and use the three-dot menu to import a local APK, add a plugin source, check for updates, or update all installed plugins. A badge marks each installed plugin with a compatible update. Tap an installed plugin to see its APK metadata, open its page, run diagnostics, restore its previous APK, update it, or uninstall it. Plugins run with Lyra Code’s permissions. ComboLite asks for authorization when required by the signing certificate.
 
-Build the interactive example with `.\gradlew.bat :plugin-example:assembleDebug` and import the APK from `examples/combolite-plugin/build/outputs/apk/debug/`. Its button displays the version received in `onLoad` and increments a counter when tapped. The example shows the manifest entry and the host-provided Compose and ComboLite dependencies. Update the [maintained fork](https://github.com/lyracode-app/ComboLite) with `git submodule update --remote third_party/ComboLite`, verify the example, then record the new submodule commit in Lyra Code.
+Build the interactive example with `.\gradlew.bat :plugin-example:assembleDebug` and import the APK from `examples/combolite-plugin/build/outputs/apk/debug/`. The example includes light and dark themes, the `power_status` Agent tool, a protocol adapter, and plugin pages. **Settings → AI Agent tools** lets users manage individual plugin tools.
 
-The 1.1 example also contributes light and dark host colors, a `power_status` Agent tool that reads Android power state, and an action that opens Android display settings. **Settings → AI Agent tools** lists plugin tools and lets users disable them individually. Disabling or uninstalling a plugin withdraws its theme, tools and actions.
-
-Declare optional `theme`, `tools` and `actions` in version 1 of [assets/lyra-extension.json](examples/combolite-plugin/src/main/assets/lyra-extension.json). For the current light or dark mode, the first enabled theme in package-name order supplies `#RRGGBB` colors for `primary` and `background`. Tool declarations take a short name, description and JSON object schema. The host namespaces names by package and calls `LyraToolPlugin.executeTool` on a plugin worker thread with the original name and arguments. Standard chat calls use the existing tool approval flow. Tapping a declared action calls `LyraActionPlugin.performAction` on the main thread with the current Activity and the host's Android permissions. Both interfaces are supplied by the host. See the [example implementation](examples/combolite-plugin/src/main/java/com/lyracode/example/plugin/ExamplePlugin.kt).
+Developers can package metadata in the APK and publish a searchable catalog on their own server. [Plugin APK and source specification](docs/PLUGIN_DISTRIBUTION.md)
 
 ## Security
 

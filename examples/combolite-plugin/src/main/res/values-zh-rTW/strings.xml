@@ -1,5 +1,6 @@
 <resources>
     <string name="app_name">Lyra 外掛程式範例</string>
+    <string name="plugin_description">展示主題、Agent 工具、協定配接和外掛頁面。</string>
     <string name="counter">ComboLite %1$s · 已點擊 %2$d 次</string>
     <string name="demo_instructions">將 Lyra 示範協定的基礎網址設為 https://example.invalid，並新增模型 demo。</string>
     <string name="display_settings">Android 顯示設定</string>

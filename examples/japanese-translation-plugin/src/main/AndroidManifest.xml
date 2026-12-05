@@ -1,5 +1,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <application android:label="Japanese Language Pack">
         <meta-data android:name="plugin.entryClass" android:value="com.lyracode.example.japanese.JapaneseTranslationPlugin" />
+        <meta-data android:name="plugin.description" android:value="Adds Japanese to the Lyra Code interface." />
     </application>
 </manifest>
