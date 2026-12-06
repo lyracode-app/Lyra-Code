@@ -22,6 +22,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.Settings
+import android.util.Log
 import android.webkit.MimeTypeMap
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
@@ -226,8 +227,8 @@ internal fun FileManagerScreen(
     var previewFile by remember { mutableStateOf<Pair<File, MediaPreviewKind>?>(null) }
     var pendingPackageInstall by remember { mutableStateOf<File?>(null) }
     val scope = rememberCoroutineScope()
-    val packageInstaller = remember(context, settings, systemCommandExecutor, termuxExecutor) {
-        AndroidPackageInstaller(context, settings, systemCommandExecutor, termuxExecutor)
+    val packageInstaller = remember(settings, systemCommandExecutor, termuxExecutor) {
+        AndroidPackageInstaller(settings, systemCommandExecutor, termuxExecutor)
     }
     LaunchedEffect(openFile?.first?.absolutePath) {
         controller.setEditorContextPath(openFile?.first?.absolutePath)
@@ -334,6 +335,9 @@ internal fun FileManagerScreen(
                                         Toast.LENGTH_LONG,
                                     ).show()
                                 } else {
+                                    if (result.diagnostics.isNotEmpty()) {
+                                        Log.w("AndroidPackageInstaller", result.diagnostics.joinToString("\n"))
+                                    }
                                     val readableFile = withContext(Dispatchers.IO) {
                                         fileOperations.prepareReadableCopy(packageFile).getOrElse { packageFile }
                                     }

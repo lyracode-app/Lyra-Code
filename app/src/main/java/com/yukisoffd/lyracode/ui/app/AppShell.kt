@@ -76,6 +76,7 @@ import com.yukisoffd.lyracode.data.SkillPack
 import com.yukisoffd.lyracode.data.AppUpdateInfo
 import com.yukisoffd.lyracode.data.UpdateManager
 import com.yukisoffd.lyracode.filetransfer.FileTransferClient
+import com.yukisoffd.lyracode.filemanager.AndroidPackageInstaller
 import com.yukisoffd.lyracode.filemanager.FileManagerScreen
 import com.yukisoffd.lyracode.mcp.LocalMcpServerManager
 import com.yukisoffd.lyracode.mcp.McpClientManager
@@ -267,7 +268,10 @@ internal fun LyraCodeApp(
     var appNotice by remember { mutableStateOf("") }
     var backupImportMode by remember { mutableStateOf("supplement") }
     val updateManager = remember(context) { UpdateManager(context) }
-    val updateDownload = rememberUpdateDownload(updateManager)
+    val updateInstaller = remember(settings, systemCommandExecutor) {
+        AndroidPackageInstaller(settings, systemCommandExecutor)
+    }
+    val updateDownload = rememberUpdateDownload(updateManager, updateInstaller)
     var aboutUpdateAvailable by remember { mutableStateOf(updateManager.hasAvailableUpdate()) }
     var startupUpdateInfo by remember { mutableStateOf<AppUpdateInfo?>(null) }
     var startupAccelerationUrl by rememberSaveable { mutableStateOf<String?>(null) }
