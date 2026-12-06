@@ -14,22 +14,16 @@
         <item name="android:windowMinWidthMinor">0dp</item>
         <item name="android:windowAnimationStyle">@null</item>
     </style>
-    <style name="Theme.LyraCode.PetSettings" parent="Theme.LyraCode">
+    <style name="Theme.LyraCode.FloatingWorkspace" parent="Theme.LyraCode">
         <item name="android:windowIsTranslucent">true</item>
         <item name="android:windowBackground">@android:color/transparent</item>
         <item name="android:windowIsFloating">false</item>
         <item name="android:backgroundDimEnabled">false</item>
         <item name="android:windowDisablePreview">true</item>
-        <item name="android:windowAnimationStyle">@style/Animation.LyraCode.PetSettings</item>
+        <item name="android:windowAnimationStyle">@style/Animation.LyraCode.SlidePage</item>
     </style>
-    <style name="Theme.LyraCode.PluginEdgeBack" parent="Theme.LyraCode">
-        <item name="android:windowIsTranslucent">true</item>
-        <item name="android:windowBackground">@android:color/transparent</item>
-        <item name="android:backgroundDimEnabled">false</item>
-        <item name="android:windowDisablePreview">true</item>
-    </style>
-    <!-- Match SettingsScreens: 260 ms slide, with one-third parallax underneath. -->
-    <style name="Animation.LyraCode.PetSettings" parent="@android:style/Animation.Activity">
+    <!-- Match the 260 ms Compose page slide, with one-third parallax underneath. -->
+    <style name="Animation.LyraCode.SlidePage" parent="@android:style/Animation.Activity">
         <item name="android:activityOpenEnterAnimation">@anim/pet_page_enter</item>
         <item name="android:activityOpenExitAnimation">@anim/pet_page_under_exit</item>
         <item name="android:activityCloseEnterAnimation">@anim/pet_page_under_enter</item>

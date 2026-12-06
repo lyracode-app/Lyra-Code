@@ -22,7 +22,8 @@ internal fun publishPluginLauncherShortcut(context: Context) {
     runCatching {
         if (manager.dynamicShortcuts.any {
                 it.id == id && it.activity == activity && it.shortLabel.toString() == label &&
-                    it.intent?.pluginLanguageMode() == intent.pluginLanguageMode()
+                    it.intent?.pluginLanguageMode() == intent.pluginLanguageMode() &&
+                    it.intent?.pluginPredictiveBackEnabled() == intent.pluginPredictiveBackEnabled()
             }) return
         manager.addDynamicShortcuts(listOf(
             ShortcutInfo.Builder(context, id)

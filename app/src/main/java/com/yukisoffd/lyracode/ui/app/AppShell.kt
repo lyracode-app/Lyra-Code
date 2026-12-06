@@ -10,16 +10,12 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.updateTransition
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -49,6 +45,7 @@ import androidx.compose.material3.DrawerValue
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -96,7 +93,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -153,7 +149,6 @@ internal fun LyraCodeApp(
     onDynamicColorChange: (Boolean) -> Unit,
     predictiveBackEnabled: Boolean,
     onPredictiveBackChange: (Boolean) -> Unit,
-    onPredictiveBackStyleChange: (PredictiveBackStyle) -> Unit,
     languageMode: String,
     onLanguageModeChange: (String) -> Unit,
     refreshRateMode: String,
@@ -164,7 +159,7 @@ internal fun LyraCodeApp(
     onCustomFontScaleChange: (Float) -> Unit,
     windowPage: Int?,
     windowSettingsDetail: String?,
-    openPageWindow: (Int, String?, Boolean) -> Unit,
+    openPageWindow: (Int, String?) -> Unit,
     closePageWindow: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -199,16 +194,17 @@ internal fun LyraCodeApp(
     }
     val pages = appPages.map { (_, title) -> uiText(title) }
     var selectedPage by rememberSaveable { mutableIntStateOf(windowPage ?: PAGE_CHAT) }
-    var skipNextPageTransition by remember { mutableStateOf(false) }
+    var immediatePageChange by rememberSaveable { mutableIntStateOf(0) }
     val safeSelectedPage = selectedPage.coerceIn(0, pages.lastIndex)
     val isChatPage = safeSelectedPage == PAGE_CHAT
-    val useSystemBack = predictiveBackEnabled && LocalPredictiveBackStyle.current == PredictiveBackStyle.SYSTEM
+    val pageTransition = key(immediatePageChange) { updateTransition(safeSelectedPage, label = "app-page") }
     val controllerStatus = controller.status.value
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val drawerSaveableState = rememberSaveableStateHolder()
     val scope = rememberCoroutineScope()
     val keyboardAvoidanceOffsetPx = rememberAnimatedKeyboardAvoidanceOffsetPx()
-    val drawerVisible = isChatPage && (drawerState.isOpen || drawerState.targetValue == DrawerValue.Open)
+    val drawerPresented = drawerState.isOpen || drawerState.targetValue == DrawerValue.Open
+    val drawerVisible = isChatPage && drawerPresented
     val drawerKeyboardOffsetPx = if (drawerVisible) keyboardAvoidanceOffsetPx else 0
     val chatKeyboardOffsetPx = if (drawerVisible) 0 else keyboardAvoidanceOffsetPx
     val drawerKeyboardOffsetDp = with(LocalDensity.current) { drawerKeyboardOffsetPx.toDp() }
@@ -219,28 +215,31 @@ internal fun LyraCodeApp(
         scope.launch { drawerState.close() }
     }
     fun selectDrawerPage(page: Int) {
+        if (!isChatPage) return
         when {
             page == PAGE_CHAT -> closeDrawer()
-            !useSystemBack -> {
-                skipNextPageTransition = true
+            !predictiveBackEnabled -> {
+                immediatePageChange++
                 selectedPage = page
             }
             !openingPageWindow -> {
                 openingPageWindow = true
-                openPageWindow(page, null, false)
+                openPageWindow(page, null)
             }
         }
     }
     fun returnToChat() {
         if (windowPage == null) selectedPage = PAGE_CHAT else closePageWindow()
     }
-    LaunchedEffect(openingPageWindow) {
-        if (openingPageWindow) {
-            // Keep the drawer in the outgoing window until the new activity covers it.
-            lifecycle.currentStateFlow.first { !it.isAtLeast(Lifecycle.State.STARTED) }
+    OnPageWindowCovered(openingPageWindow) {
+        try {
             drawerState.snapTo(DrawerValue.Closed)
+        } finally {
             openingPageWindow = false
         }
+    }
+    LaunchedEffect(isChatPage, pageTransition.currentState) {
+        if (!isChatPage && pageTransition.currentState != PAGE_CHAT) drawerState.snapTo(DrawerValue.Closed)
     }
     LaunchedEffect(drawerVisible) {
         focusManager.clearFocus(force = true)
@@ -275,8 +274,6 @@ internal fun LyraCodeApp(
     var startupAccelerationReturnPage by rememberSaveable { mutableIntStateOf(PAGE_CHAT) }
     val appSettingsRevision = controller.settingsRevision.intValue
     val skills = remember(skillsRevision, appSettingsRevision) { settings.installedSkills() }
-    var settingsDetailTitle by rememberSaveable { mutableStateOf<String?>(null) }
-    var settingsBackRequest by remember { mutableIntStateOf(0) }
     ChatGptUsageDialog(settings, settings.selectedProfile().chatGptAccountId)
     var conversationDetailsExpanded by rememberSaveable { mutableStateOf(false) }
     var showStatsAboutDialog by rememberSaveable { mutableStateOf(false) }
@@ -313,31 +310,16 @@ internal fun LyraCodeApp(
         }
     }
     LaunchedEffect(safeSelectedPage) {
-        if (!isChatPage) drawerState.snapTo(DrawerValue.Closed)
         if (safeSelectedPage != PAGE_SETTINGS) {
-            settingsDetailTitle = null
             startupAccelerationUrl = null
         }
-        skipNextPageTransition = false
     }
     LaunchedEffect(safeSelectedPage, activeConversationId) {
         if (safeSelectedPage != PAGE_CHAT || conversationDetailsExpanded) {
             conversationDetailsExpanded = false
         }
     }
-    val pagePredictiveBackState = rememberPredictiveBackGestureState(
-        enabled = predictiveBackEnabled && !useSystemBack && windowPage == null &&
-            safeSelectedPage != PAGE_CHAT &&
-            !(safeSelectedPage == PAGE_SETTINGS && settingsDetailTitle != null) &&
-            !drawerState.isOpen,
-    ) {
-        skipNextPageTransition = true
-        selectedPage = PAGE_CHAT
-    }
-    BackHandler(enabled = !predictiveBackEnabled && windowPage == null && safeSelectedPage == PAGE_SETTINGS && settingsDetailTitle != null && !drawerState.isOpen) {
-        settingsBackRequest++
-    }
-    BackHandler(enabled = (!predictiveBackEnabled || useSystemBack) && windowPage == null && safeSelectedPage != PAGE_CHAT && safeSelectedPage != PAGE_FILES && !(safeSelectedPage == PAGE_SETTINGS && settingsDetailTitle != null) && !drawerState.isOpen) {
+    BackHandler(enabled = windowPage == null && safeSelectedPage != PAGE_CHAT && safeSelectedPage != PAGE_FILES && !drawerState.isOpen) {
         returnToChat()
     }
     BackHandler(enabled = drawerVisible, onBack = ::closeDrawer)
@@ -505,105 +487,19 @@ internal fun LyraCodeApp(
         )
     }
 
-    PushingChatDrawer(
-        state = drawerState,
-        enabled = isChatPage,
-        visible = drawerVisible,
-        onClose = ::closeDrawer,
-        drawerContent = {
-            drawerSaveableState.SaveableStateProvider("chat-drawer") {
-                KimiDrawerContent(
-                    pages = pages.take(PAGE_SETTINGS),
-                    selectedPage = PAGE_CHAT,
-                    languageMode = languageMode,
-                    controller = controller,
-                    nickname = settings.userNickname,
-                    avatarPath = settings.userAvatarPath,
-                    keyboardAvoidanceOffsetPx = drawerKeyboardOffsetPx,
-                    onOpenSettings = { selectDrawerPage(PAGE_SETTINGS) },
-                    onSelectPage = ::selectDrawerPage,
-                    onCreateProject = { projectTreeLauncher() },
-                    onNewProjectConversation = { projectId ->
-                        if (controller.startProjectConversation(projectId)) {
-                            closeDrawer()
-                        } else {
-                            appNotice = context.getString(R.string.notice_already_in_new_project_chat)
-                        }
-                    },
-                    onSelectConversation = { id ->
-                        controller.selectConversation(id)
-                        closeDrawer()
-                    },
-                    modifier = Modifier.padding(bottom = drawerKeyboardOffsetDp),
-                )
-            }
-        },
-    ) {
+    val renderPage: @Composable (Int) -> Unit = { page ->
+        val chat = page == PAGE_CHAT
         Box(Modifier.fillMaxSize()) {
-            if (pagePredictiveBackState.isInProgress) {
-                Box(Modifier.fillMaxSize()) {
-                    ChatBackdrop(settings, Modifier.matchParentSize(), extendBehindSystemBars = true)
-                    Scaffold(
-                        containerColor = Color.Transparent,
-                        contentWindowInsets = WindowInsets(0, 0, 0, 0),
-                        topBar = { renderAppTopBar(PAGE_CHAT) },
-                    ) { targetPadding ->
-                        Box(Modifier.padding(targetPadding)) {
-                            PluginContentOutlet(
-                                "app.page.chat",
-                                page = true,
-                                contributionsModifier = Modifier.windowInsetsPadding(mainActivityInsets().only(WindowInsetsSides.Bottom)),
-                            ) {
-                                ChatScreen(
-                                    controller = controller,
-                                    settings = settings,
-                                    termuxExecutor = termuxExecutor,
-                                    keyboardLiftPx = chatKeyboardOffsetPx,
-                                    edgeToEdge = true,
-                                )
-                            }
-                        }
-                    }
-                    Box(
-                        Modifier
-                            .fillMaxSize()
-                            .background(
-                                Color.Black.copy(
-                                    alpha = 0.22f * (1f - pagePredictiveBackState.progress),
-                                ),
-                            ),
-                    )
-                }
-            }
-        if (isChatPage) ChatBackdrop(settings, Modifier.matchParentSize(), extendBehindSystemBars = true)
-        Scaffold(
-            modifier = Modifier.predictiveBackTransform(pagePredictiveBackState).then(
-                if (isChatPage) Modifier else Modifier
+            if (chat) ChatBackdrop(settings, Modifier.matchParentSize(), extendBehindSystemBars = true)
+            Scaffold(
+                modifier = if (chat) Modifier else Modifier
                     .background(MaterialTheme.colorScheme.background)
                     .windowInsetsPadding(mainActivityInsets().only(WindowInsetsSides.Vertical)),
-            ),
-            containerColor = if (isChatPage) Color.Transparent else MaterialTheme.colorScheme.background,
-            contentWindowInsets = WindowInsets(0, 0, 0, 0),
-            topBar = { renderAppTopBar(safeSelectedPage) },
-        ) { padding ->
-            Box(
-                Modifier
-                    .padding(padding)
-                    .fillMaxSize(),
-            ) {
-                AnimatedContent(
-                    targetState = safeSelectedPage,
-                    transitionSpec = {
-                        if (skipNextPageTransition) {
-                            EnterTransition.None togetherWith ExitTransition.None
-                        } else {
-                            val forward = targetState > initialState
-                            slideInHorizontally(animationSpec = tween(260)) { fullWidth -> if (forward) fullWidth else -fullWidth } togetherWith
-                                slideOutHorizontally(animationSpec = tween(260)) { fullWidth -> if (forward) -fullWidth else fullWidth }
-                        }
-                    },
-                    label = "page-transition",
-                ) { page ->
+                containerColor = if (chat) Color.Transparent else MaterialTheme.colorScheme.background,
+                contentWindowInsets = WindowInsets(0, 0, 0, 0),
+                topBar = { renderAppTopBar(page) },
+            ) { padding ->
+                Box(Modifier.padding(padding).fillMaxSize()) {
                     val pluginInsets = if (page == PAGE_CHAT) {
                         Modifier.windowInsetsPadding(mainActivityInsets().only(WindowInsetsSides.Bottom))
                     } else Modifier
@@ -661,7 +557,6 @@ internal fun LyraCodeApp(
                                 onDynamicColorChange = onDynamicColorChange,
                                 predictiveBackEnabled = predictiveBackEnabled,
                                 onPredictiveBackChange = onPredictiveBackChange,
-                                onPredictiveBackStyleChange = onPredictiveBackStyleChange,
                                 languageMode = languageMode,
                                 onLanguageModeChange = onLanguageModeChange,
                                 refreshRateMode = refreshRateMode,
@@ -688,19 +583,15 @@ internal fun LyraCodeApp(
                                 onBackupStatusChange = ::updateBackupStatus,
                                 updateAvailable = aboutUpdateAvailable,
                                 onUpdateAvailabilityChange = { aboutUpdateAvailable = it },
-                                settingsBackRequest = settingsBackRequest,
                                 updateDownload = updateDownload,
                                 externalGitHubAccelerationUrl = startupAccelerationUrl,
                                 onExternalGitHubAccelerationClosed = {
                                     selectedPage = startupAccelerationReturnPage
                                     startupAccelerationUrl = null
                                 },
-                                onDetailTitleChange = { settingsDetailTitle = it },
                                 onExit = ::returnToChat,
                                 windowDetail = windowSettingsDetail,
-                                onOpenPageWindow = { detail, replacingLocalPage ->
-                                    openPageWindow(PAGE_SETTINGS, detail, replacingLocalPage)
-                                },
+                                onOpenPageWindow = { detail -> openPageWindow(PAGE_SETTINGS, detail) },
                                 onToggleSkill = { id, enabled ->
                                     settings.setSkillEnabled(id, enabled)
                                     skillsRevision++
@@ -712,69 +603,117 @@ internal fun LyraCodeApp(
                             )
                         }
                     }
-                }
-                AnimatedVisibility(
-                    visible = conversationDetailsExpanded && safeSelectedPage == PAGE_CHAT,
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .widthIn(max = 600.dp)
-                        .padding(horizontal = 12.dp, vertical = 6.dp)
-                        .zIndex(2f),
-                    enter = expandVertically(
-                        animationSpec = tween(240),
-                        expandFrom = Alignment.Top,
-                    ) + fadeIn(animationSpec = tween(180)),
-                    exit = shrinkVertically(
-                        animationSpec = tween(200),
-                        shrinkTowards = Alignment.Top,
-                    ) + fadeOut(animationSpec = tween(140)),
-                ) {
-                    KimiCardBox(
+                    AnimatedVisibility(
+                        visible = conversationDetailsExpanded && page == PAGE_CHAT,
                         modifier = Modifier
-                            .shadow(12.dp, KimiCardShape)
-                            .background(MaterialTheme.colorScheme.surface, KimiCardShape),
+                            .align(Alignment.TopCenter)
+                            .widthIn(max = 600.dp)
+                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                            .zIndex(2f),
+                        enter = expandVertically(
+                            animationSpec = tween(240),
+                            expandFrom = Alignment.Top,
+                        ) + fadeIn(animationSpec = tween(180)),
+                        exit = shrinkVertically(
+                            animationSpec = tween(200),
+                            shrinkTowards = Alignment.Top,
+                        ) + fadeOut(animationSpec = tween(140)),
                     ) {
-                        Row(
-                            Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
+                        KimiCardBox(
+                            modifier = Modifier
+                                .shadow(12.dp, KimiCardShape)
+                                .background(MaterialTheme.colorScheme.surface, KimiCardShape),
                         ) {
-                            Text(
-                                uiText(R.string.conversation_details),
-                                modifier = Modifier.weight(1f),
-                                style = MaterialTheme.typography.titleSmall,
-                            )
-                            IconButton(
-                                onClick = { conversationDetailsExpanded = false },
-                                modifier = Modifier.size(32.dp),
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Icon(
-                                    Icons.Default.ExpandLess,
-                                    contentDescription = uiText(R.string.collapse_conversation_details),
+                                Text(
+                                    uiText(R.string.conversation_details),
+                                    modifier = Modifier.weight(1f),
+                                    style = MaterialTheme.typography.titleSmall,
                                 )
+                                IconButton(
+                                    onClick = { conversationDetailsExpanded = false },
+                                    modifier = Modifier.size(32.dp),
+                                ) {
+                                    Icon(
+                                        Icons.Default.ExpandLess,
+                                        contentDescription = uiText(R.string.collapse_conversation_details),
+                                    )
+                                }
                             }
+                            ConversationDetailRow(uiText(R.string.conversation_title_label), conversationTitle)
+                            ConversationDetailRow(
+                                uiText(R.string.detail_model),
+                                activeProfile?.name.orEmpty().ifBlank { uiText(R.string.label_not_selected) },
+                            )
+                            ConversationDetailRow(uiText(R.string.current_model_label), activeModelName)
+                            ConversationDetailRow(uiText(R.string.current_workspace_directory_label), workspacePath)
+                            ConversationDetailRow(
+                                uiText(R.string.conversation_id_label),
+                                activeConversation?.id?.toString() ?: uiText(R.string.conversation_id_pending),
+                            )
                         }
-                        ConversationDetailRow(uiText(R.string.conversation_title_label), conversationTitle)
-                        ConversationDetailRow(
-                            uiText(R.string.detail_model),
-                            activeProfile?.name.orEmpty().ifBlank { uiText(R.string.label_not_selected) },
-                        )
-                        ConversationDetailRow(uiText(R.string.current_model_label), activeModelName)
-                        ConversationDetailRow(uiText(R.string.current_workspace_directory_label), workspacePath)
-                        ConversationDetailRow(
-                            uiText(R.string.conversation_id_label),
-                            activeConversation?.id?.toString() ?: uiText(R.string.conversation_id_pending),
-                        )
                     }
+                    TransientNotice(
+                        message = appNotice,
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .padding(24.dp),
+                        onDismiss = { appNotice = "" },
+                    )
                 }
-                TransientNotice(
-                    message = appNotice,
-                    modifier = Modifier
-                        .align(Alignment.Center)
-                        .padding(24.dp),
-                    onDismiss = { appNotice = "" },
-                )
             }
         }
+    }
+
+    Box(Modifier.fillMaxSize()) {
+        key(immediatePageChange) {
+            pageTransition.AnimatedContent(
+                transitionSpec = { pageSlideTransition(forward = targetState > initialState) },
+            ) { page ->
+                if (page == PAGE_CHAT) {
+                    PushingChatDrawer(
+                        state = drawerState,
+                        enabled = true,
+                        visible = drawerPresented,
+                        onClose = ::closeDrawer,
+                        drawerContent = {
+                            drawerSaveableState.SaveableStateProvider("chat-drawer") {
+                                KimiDrawerContent(
+                                    pages = pages.take(PAGE_SETTINGS),
+                                    selectedPage = PAGE_CHAT,
+                                    languageMode = languageMode,
+                                    controller = controller,
+                                    nickname = settings.userNickname,
+                                    avatarPath = settings.userAvatarPath,
+                                    keyboardAvoidanceOffsetPx = drawerKeyboardOffsetPx,
+                                    onOpenSettings = { selectDrawerPage(PAGE_SETTINGS) },
+                                    onSelectPage = ::selectDrawerPage,
+                                    onCreateProject = { projectTreeLauncher() },
+                                    onNewProjectConversation = { projectId ->
+                                        if (controller.startProjectConversation(projectId)) {
+                                            closeDrawer()
+                                        } else {
+                                            appNotice = context.getString(R.string.notice_already_in_new_project_chat)
+                                        }
+                                    },
+                                    onSelectConversation = { id ->
+                                        controller.selectConversation(id)
+                                        closeDrawer()
+                                    },
+                                    modifier = Modifier.padding(bottom = drawerKeyboardOffsetDp),
+                                )
+                            }
+                        },
+                    ) {
+                        renderPage(page)
+                    }
+                } else {
+                    renderPage(page)
+                }
+            }
         }
     }
 }

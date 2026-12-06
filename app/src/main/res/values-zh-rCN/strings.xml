@@ -796,11 +796,6 @@
     <!-- Theme -->
     <string name="label_dynamic_color">Material You 动态配色</string>
     <string name="predictive_back_title">预测性返回手势</string>
-    <string name="predictive_back_style">返回动画样式</string>
-    <string name="predictive_back_single_direction">Android 系统返回动画</string>
-    <string name="predictive_back_single_direction_desc">退出页面窗口时使用系统原生转场。</string>
-    <string name="predictive_back_follow_edge">双向返回</string>
-    <string name="predictive_back_follow_edge_desc">从左侧滑动时页面向右移出，从右侧滑动时页面向左移出。</string>
     <string name="menu_theme_mode">主题模式</string>
     <string name="menu_font_size">字体大小</string>
     <string name="menu_refresh_rate">刷新率</string>
@@ -2235,6 +2230,13 @@
     <string name="log_search">搜索模型、网址、命令或字段</string>
     <string name="log_filter_all">全部</string>
     <string name="log_load_more">加载更多</string>
+    <string name="log_loading">正在加载日志…</string>
+    <string name="log_deleting">正在删除日志…</string>
+    <string name="log_clearing">正在清空日志…</string>
+    <string name="log_deleted">日志已删除</string>
+    <string name="log_cleared">日志已清空</string>
+    <string name="log_load_failed">无法加载日志，请点击刷新重试。</string>
+    <string name="log_delete_failed">无法删除日志，请重试。</string>
     <string name="log_raw_text">原始文本</string>
     <string name="log_previous">上一页</string>
     <string name="log_next">下一页</string>

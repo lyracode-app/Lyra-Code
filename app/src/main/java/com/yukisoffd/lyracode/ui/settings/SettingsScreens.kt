@@ -7,12 +7,6 @@ import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -38,14 +32,12 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -55,8 +47,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.ErrorOutline
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.yukisoffd.lyracode.data.AppSettings
 import com.yukisoffd.lyracode.data.AppUpdateInfo
 import com.yukisoffd.lyracode.data.UpdateManager
@@ -76,7 +66,6 @@ import com.yukisoffd.lyracode.system.SystemCommandExecutor
 import com.yukisoffd.lyracode.termux.TermuxExecutor
 import com.yukisoffd.lyracode.webdav.WebDavClient
 import com.yukisoffd.lyracode.workspace.WorkspaceManager
-import kotlinx.coroutines.flow.first
 
 
 private data class SettingsMenuEntry(
@@ -111,7 +100,6 @@ internal fun SettingsScreen(
     onDynamicColorChange: (Boolean) -> Unit,
     predictiveBackEnabled: Boolean,
     onPredictiveBackChange: (Boolean) -> Unit,
-    onPredictiveBackStyleChange: (PredictiveBackStyle) -> Unit,
     languageMode: String,
     onLanguageModeChange: (String) -> Unit,
     refreshRateMode: String,
@@ -128,13 +116,11 @@ internal fun SettingsScreen(
     updateAvailable: Boolean,
     onUpdateAvailabilityChange: (Boolean) -> Unit,
     updateDownload: UpdateDownload,
-    settingsBackRequest: Int,
     externalGitHubAccelerationUrl: String?,
     onExternalGitHubAccelerationClosed: () -> Unit,
-    onDetailTitleChange: (String?) -> Unit,
     onExit: () -> Unit,
     windowDetail: String?,
-    onOpenPageWindow: (String, Boolean) -> Unit,
+    onOpenPageWindow: (String) -> Unit,
     onToggleSkill: (String, Boolean) -> Unit,
     onDeleteSkill: (String) -> Unit,
 ) {
@@ -149,7 +135,6 @@ internal fun SettingsScreen(
     var chatGptAccountNotice by rememberSaveable { mutableStateOf("") }
     var chatGptAccountNoticeFailed by rememberSaveable { mutableStateOf(false) }
     var showChatGptInformation by rememberSaveable { mutableStateOf(false) }
-    var handledBackRequest by remember { mutableIntStateOf(settingsBackRequest) }
     var mcpToolServerId by rememberSaveable { mutableStateOf("") }
     var mcpToolName by rememberSaveable { mutableStateOf("") }
     var gitHubAccelerationTestUrl by rememberSaveable { mutableStateOf(GITHUB_CONNECTIVITY_TEST_URL) }
@@ -159,33 +144,14 @@ internal fun SettingsScreen(
     var modelNestedTitle by rememberSaveable { mutableStateOf("") }
     var modelBackRequest by rememberSaveable { mutableIntStateOf(0) }
     var settingsQuery by rememberSaveable { mutableStateOf("") }
-    var skipNextTransition by remember { mutableStateOf(false) }
     val settingsListScroll = rememberScrollState()
     val aboutScrollState = rememberScrollState()
     val context = LocalContext.current
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
-    val backStyle = LocalPredictiveBackStyle.current
-    val customPredictiveBack = predictiveBackEnabled && backStyle == PredictiveBackStyle.FOLLOW_EDGE
-    var replacingPredictivePage by remember { mutableStateOf(false) }
     fun openDetail(target: String) {
-        if (predictiveBackEnabled && backStyle == PredictiveBackStyle.SYSTEM) {
-            onOpenPageWindow(target, false)
+        if (predictiveBackEnabled) {
+            onOpenPageWindow(target)
         } else {
             detail = target
-        }
-    }
-    fun useSystemBackOnThisPage() {
-        if (windowDetail != "predictive_back" && !replacingPredictivePage) {
-            replacingPredictivePage = true
-            onOpenPageWindow("predictive_back", true)
-        }
-    }
-    LaunchedEffect(replacingPredictivePage) {
-        if (replacingPredictivePage) {
-            lifecycle.currentStateFlow.first { !it.isAtLeast(Lifecycle.State.STARTED) }
-            detail = "theme"
-            skipNextTransition = true
-            replacingPredictivePage = false
         }
     }
     if (showChatGptInformation && detail == "chatgpt_account") ChatGptInformationDialog(
@@ -234,7 +200,7 @@ internal fun SettingsScreen(
         "topic_summary_model_media_video",
         "topic_summary_model_media_music",
         "topic_summary_model_media_audio" -> "topic_summary_model"
-        "theme_mode", "font", "refresh_rate", "chat_background", "streaming_output", "folded_replies", "app_icon", "predictive_back" -> "theme"
+        "theme_mode", "font", "refresh_rate", "chat_background", "streaming_output", "folded_replies", "app_icon" -> "theme"
         "mini_server_logs" -> "mini_server"
         else -> null
     }
@@ -258,24 +224,11 @@ internal fun SettingsScreen(
             detail = "github_acceleration"
         }
     }
-    val predictiveBackState = rememberPredictiveBackGestureState(
-        enabled = customPredictiveBack && detail != windowDetail && detail != null,
-        onBack = {
-            skipNextTransition = true
-            navigateBackFromDetail()
-        },
-    )
-    BackHandler(enabled = !customPredictiveBack && detail != windowDetail && detail != null) { navigateBackFromDetail() }
-    LaunchedEffect(detail, context) {
+    BackHandler(enabled = detail != windowDetail && detail != null, onBack = ::navigateBackFromDetail)
+    LaunchedEffect(detail) {
+        if (detail == "predictive_back") detail = "theme"
         if (detail != "chatgpt_account") showChatGptInformation = false
         if (detail != "model") modelNestedPageActive = false
-        onDetailTitleChange(detail?.let { settingsDetailTitle(context, it) })
-        skipNextTransition = false
-    }
-    LaunchedEffect(settingsBackRequest) {
-        val hasNewBackRequest = settingsBackRequest > handledBackRequest
-        handledBackRequest = settingsBackRequest
-        if (hasNewBackRequest && detail != null) navigateBackFromDetail()
     }
     MaterialTheme(
         colorScheme = MaterialTheme.colorScheme,
@@ -393,15 +346,11 @@ internal fun SettingsScreen(
                     "model" -> ModelServiceSettings(
                         settings = settings,
                         controller = controller,
-                        predictiveBackEnabled = predictiveBackEnabled,
                         externalBackRequest = modelBackRequest,
                         onBack = ::navigateBackFromDetail,
                         onNestedPageChanged = { active, title ->
                             modelNestedPageActive = active
                             modelNestedTitle = title
-                            onDetailTitleChange(
-                                if (active) title else settingsDetailTitle(context, "model"),
-                            )
                         },
                     )
                     "topic_summary_model" -> TopicSummaryModelSettings(
@@ -426,7 +375,8 @@ internal fun SettingsScreen(
                         themeMode = themeMode,
                         dynamicColorEnabled = dynamicColorEnabled,
                         onDynamicColorChange = onDynamicColorChange,
-                        onOpenPredictiveBackSettings = { openDetail("predictive_back") },
+                        predictiveBackEnabled = predictiveBackEnabled,
+                        onPredictiveBackChange = onPredictiveBackChange,
                         refreshRateMode = refreshRateMode,
                         onRefreshRateModeChange = onRefreshRateModeChange,
                         fontScaleMode = fontScaleMode,
@@ -438,17 +388,6 @@ internal fun SettingsScreen(
                         onOpenAppIconSettings = { openDetail("app_icon") },
                         onOpenStreamingOutputSettings = { openDetail("streaming_output") },
                         onOpenFoldedRepliesSettings = { openDetail("folded_replies") },
-                    )
-                    "predictive_back" -> PredictiveBackSettings(
-                        enabled = predictiveBackEnabled,
-                        onEnabledChange = { enabled ->
-                            onPredictiveBackChange(enabled)
-                            if (enabled && backStyle == PredictiveBackStyle.SYSTEM) useSystemBackOnThisPage()
-                        },
-                        onStyleChange = { style ->
-                            onPredictiveBackStyleChange(style)
-                            if (predictiveBackEnabled && style == PredictiveBackStyle.SYSTEM) useSystemBackOnThisPage()
-                        },
                     )
                     "theme_mode" -> ThemeModeSettings(
                         settings = settings,
@@ -725,70 +664,47 @@ internal fun SettingsScreen(
                 }
             }
         }
-        Box(Modifier.fillMaxSize()) {
-            if (predictiveBackState.isInProgress) {
-                Box(Modifier.fillMaxSize()) {
-                    renderPage(previousDetail(detail))
-                    Box(
-                        Modifier
-                            .fillMaxSize()
-                            .background(
-                                Color.Black.copy(
-                                    alpha = 0.22f * (1f - predictiveBackState.progress),
-                                ),
-                            ),
-                    )
+        AnimatedContent(
+            targetState = detail,
+            modifier = Modifier.fillMaxSize(),
+            transitionSpec = {
+                val forward = when {
+                    initialState != null && previousDetail(initialState) == targetState -> false
+                    initialState == "github_acceleration" -> false
+                    initialState == "update_management" && targetState == "about" -> false
+                    initialState in setOf("update_channels", "update_manifest", "update_prompts") && targetState == "update_management" -> false
+                    initialState == "device" && targetState == "about" -> false
+                    initialState == "about" && targetState == "device" -> true
+                    initialState == "developer_wall" && targetState == "about" -> false
+                    initialState == "about" && targetState == "developer_wall" -> true
+                    initialState == "licenses" && targetState == "about" -> false
+                    initialState == "about" && targetState == "licenses" -> true
+                    initialState == CompliancePageIds.INDEX && targetState == "about" -> false
+                    initialState == "about" && targetState == CompliancePageIds.INDEX -> true
+                    isComplianceDocument(initialState) && targetState == CompliancePageIds.INDEX -> false
+                    initialState == CompliancePageIds.INDEX && isComplianceDocument(targetState) -> true
+                    initialState == "custom_theme_color" && targetState == "theme_mode" -> false
+                    initialState == "font_library" && targetState == "font" -> false
+                    initialState == "device_interaction_control" && targetState == "device_interaction" -> false
+                    initialState == "floating_page" && targetState == "device_interaction_control" -> false
+                    initialState == "theme_mode" && targetState == "custom_theme_color" -> true
+                    initialState == "font" && targetState == "font_library" -> true
+                    initialState == "device_interaction" && targetState == "device_interaction_control" -> true
+                    initialState == "device_interaction_control" && targetState == "floating_page" -> true
+                    initialState in ADDITIONAL_MODEL_DETAIL_IDS && targetState == "topic_summary_model" -> false
+                    initialState == "topic_summary_model" && targetState in ADDITIONAL_MODEL_DETAIL_IDS -> true
+                    initialState in setOf("theme_mode", "font", "refresh_rate", "chat_background", "streaming_output", "folded_replies", "app_icon") && targetState == "theme" -> false
+                    initialState == "theme" && targetState in setOf("theme_mode", "font", "refresh_rate", "chat_background", "streaming_output", "folded_replies", "app_icon") -> true
+                    initialState == "mini_server_logs" && targetState == "mini_server" -> false
+                    initialState == "mini_server" && targetState == "mini_server_logs" -> true
+                    targetState == null -> false
+                    else -> true
                 }
-            }
-            AnimatedContent(
-                targetState = detail,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .predictiveBackTransform(predictiveBackState),
-                transitionSpec = {
-                    if (skipNextTransition) {
-                        EnterTransition.None togetherWith ExitTransition.None
-                    } else {
-                        val forward = when {
-                            initialState != null && previousDetail(initialState) == targetState -> false
-                            initialState == "github_acceleration" -> false
-                            initialState == "update_management" && targetState == "about" -> false
-                            initialState in setOf("update_channels", "update_manifest", "update_prompts") && targetState == "update_management" -> false
-                            initialState == "device" && targetState == "about" -> false
-                            initialState == "about" && targetState == "device" -> true
-                            initialState == "developer_wall" && targetState == "about" -> false
-                            initialState == "about" && targetState == "developer_wall" -> true
-                            initialState == "licenses" && targetState == "about" -> false
-                            initialState == "about" && targetState == "licenses" -> true
-                            initialState == CompliancePageIds.INDEX && targetState == "about" -> false
-                            initialState == "about" && targetState == CompliancePageIds.INDEX -> true
-                            isComplianceDocument(initialState) && targetState == CompliancePageIds.INDEX -> false
-                            initialState == CompliancePageIds.INDEX && isComplianceDocument(targetState) -> true
-                            initialState == "custom_theme_color" && targetState == "theme_mode" -> false
-                            initialState == "font_library" && targetState == "font" -> false
-                            initialState == "device_interaction_control" && targetState == "device_interaction" -> false
-                            initialState == "floating_page" && targetState == "device_interaction_control" -> false
-                            initialState == "theme_mode" && targetState == "custom_theme_color" -> true
-                            initialState == "font" && targetState == "font_library" -> true
-                            initialState == "device_interaction" && targetState == "device_interaction_control" -> true
-                            initialState == "device_interaction_control" && targetState == "floating_page" -> true
-                            initialState in ADDITIONAL_MODEL_DETAIL_IDS && targetState == "topic_summary_model" -> false
-                            initialState == "topic_summary_model" && targetState in ADDITIONAL_MODEL_DETAIL_IDS -> true
-                            initialState in setOf("theme_mode", "font", "refresh_rate", "chat_background", "streaming_output", "folded_replies", "app_icon") && targetState == "theme" -> false
-                            initialState == "theme" && targetState in setOf("theme_mode", "font", "refresh_rate", "chat_background", "streaming_output", "folded_replies", "app_icon", "predictive_back") -> true
-                            initialState == "mini_server_logs" && targetState == "mini_server" -> false
-                            initialState == "mini_server" && targetState == "mini_server_logs" -> true
-                            targetState == null -> false
-                            else -> true
-                        }
-                        slideInHorizontally(animationSpec = tween(260)) { fullWidth -> if (forward) fullWidth else -fullWidth / 3 } togetherWith
-                            slideOutHorizontally(animationSpec = tween(260)) { fullWidth -> if (forward) -fullWidth / 3 else fullWidth }
-                    }
-                },
-                label = "settings-detail-transition",
-            ) { target ->
-                renderPage(target)
-            }
+                pageSlideTransition(forward)
+            },
+            label = "settings-detail",
+        ) { target ->
+            renderPage(target)
         }
     }
 }
@@ -844,7 +760,6 @@ internal fun settingsDetailTitle(context: Context, detail: String): String = whe
     "deepseek_fetch" -> context.getString(R.string.deepseek_fetch_title)
     "workspace" -> context.getString(R.string.detail_workspace)
     "theme" -> context.getString(R.string.detail_theme)
-    "predictive_back" -> context.getString(R.string.predictive_back_title)
     "custom_theme_color" -> uiText(R.string.ui_set_custom_theme_color)
     "theme_mode" -> context.getString(R.string.detail_theme_mode)
     "language" -> context.getString(R.string.detail_language)

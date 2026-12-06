@@ -39,12 +39,10 @@ import com.yukisoffd.lyracode.KimiCardBox
 import com.yukisoffd.lyracode.LyraCodeTheme
 import com.yukisoffd.lyracode.R
 import com.yukisoffd.lyracode.data.AppSettings
-import com.yukisoffd.lyracode.predictiveBackTransform
-import com.yukisoffd.lyracode.rememberPredictiveBackGestureState
 import com.yukisoffd.lyracode.resolveDarkMode
 
 class PluginManagerActivity : LocalizedPluginActivity() {
-    override val supportsPageBackAnimation = true
+    override val usesPredictiveBackPreference = true
     private val model by viewModels<PluginManagerViewModel>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -103,115 +101,102 @@ private fun PluginManagerScreen(model: PluginManagerViewModel, activity: PluginM
     var installedId by rememberSaveable { mutableStateOf<String?>(null) }
     var catalogKey by rememberSaveable { mutableStateOf<String?>(null) }
     var query by rememberSaveable { mutableStateOf("") }
-    val opened = model.opened
-    val windowBack = activity.rememberPluginWindowBack(enabled = opened == null)
-    val openedBack = rememberPredictiveBackGestureState(
-        enabled = activity.followsBackEdge && opened != null,
-        onBack = model::closePlugin,
-    )
-    BackHandler(enabled = !activity.followsBackEdge && opened != null, onBack = model::closePlugin)
+    val pluginPage = model.opened
+    BackHandler(enabled = pluginPage != null, onBack = model::closePlugin)
     LaunchedEffect(tab, model.busy) {
         if (tab == PluginTab.Catalog) model.ensureSources()
     }
 
-    val renderPage: @Composable (Boolean) -> Unit = { showPlugin ->
-        val pluginPage = opened?.takeIf { showPlugin }
-        Scaffold(
-            modifier = Modifier.predictiveBackTransform(if (showPlugin) openedBack else windowBack),
-            topBar = {
-                TopAppBar(
-                    expandedHeight = 56.dp,
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = MaterialTheme.colorScheme.background,
-                        navigationIconContentColor = MaterialTheme.colorScheme.primary,
-                    ),
-                    title = { Text(pluginPage?.first?.name ?: stringResource(R.string.plugins_title)) },
-                    navigationIcon = {
-                        IconButton(onClick = if (pluginPage == null) activity::finish else model::closePlugin) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.cd_back))
-                        }
-                    },
-                    actions = {
-                        if (pluginPage == null) {
-                            if (tab == PluginTab.Catalog && model.sources.isNotEmpty()) {
-                                IconButton(onClick = model::refreshSources, enabled = !model.busy && !model.loadingSources) {
-                                    Icon(Icons.Default.Refresh, stringResource(R.string.plugins_refresh_sources))
-                                }
-                            }
-                            Box {
-                                IconButton(onClick = { showMenu = true }) {
-                                    Icon(Icons.Default.MoreVert, stringResource(R.string.plugins_more))
-                                }
-                                DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
-                                    DropdownMenuItem(text = { Text(stringResource(R.string.plugins_import)) }, enabled = !model.busy, onClick = {
-                                        showMenu = false
-                                        pendingUpdate = null
-                                        picker.launch(pluginApkMimeTypes)
-                                    })
-                                    DropdownMenuItem(text = { Text(stringResource(R.string.plugins_set_sources)) }, enabled = !model.busy, onClick = {
-                                        showMenu = false
-                                        showSources = true
-                                    })
-                                    DropdownMenuItem(text = { Text(stringResource(R.string.plugins_check_updates)) }, enabled = !model.busy, onClick = {
-                                        showMenu = false
-                                        if (model.sources.isEmpty()) showSources = true else {
-                                            tab = PluginTab.Installed
-                                            model.checkUpdates(context)
-                                        }
-                                    })
-                                    DropdownMenuItem(text = { Text(stringResource(R.string.plugins_update_all)) }, enabled = !model.busy, onClick = {
-                                        showMenu = false
-                                        if (model.sources.isEmpty()) showSources = true else {
-                                            tab = PluginTab.Installed
-                                            model.updateAll(context)
-                                        }
-                                    })
-                                    if (BuildConfig.DEBUG && model.plugins.isNotEmpty()) {
-                                        DropdownMenuItem(text = { Text(stringResource(R.string.plugins_debug_reload)) }, enabled = !model.busy, onClick = {
-                                            showMenu = false
-                                            debugPicker.launch(pluginApkMimeTypes)
-                                        })
-                                    }
-                                }
-                            }
-                        }
-                    },
-                )
-            },
-        ) { insets ->
-            Box(Modifier.fillMaxSize().padding(insets)) {
-                if (pluginPage != null) {
-                    val pluginContext = remember(context, pluginPage) { pluginPageContext(context) }
-                    Column {
-                        model.error?.let { Text(stringResource(R.string.plugins_failed, context.pluginError(it)), color = MaterialTheme.colorScheme.error) }
-                        CompositionLocalProvider(LocalContext provides pluginContext) { pluginPage.second.Content() }
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                expandedHeight = 56.dp,
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background,
+                    navigationIconContentColor = MaterialTheme.colorScheme.primary,
+                ),
+                title = { Text(pluginPage?.first?.name ?: stringResource(R.string.plugins_title)) },
+                navigationIcon = {
+                    IconButton(onClick = if (pluginPage == null) activity::finish else model::closePlugin) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.cd_back))
                     }
-                } else {
-                    Column {
-                        PrimaryTabRow(selectedTabIndex = tab.ordinal, containerColor = MaterialTheme.colorScheme.background) {
-                            for (page in PluginTab.entries) {
-                                Tab(selected = page == tab, onClick = { tab = page }, text = {
-                                    Text(stringResource(page.label), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                })
+                },
+                actions = {
+                    if (pluginPage == null) {
+                        if (tab == PluginTab.Catalog && model.sources.isNotEmpty()) {
+                            IconButton(onClick = model::refreshSources, enabled = !model.busy && !model.loadingSources) {
+                                Icon(Icons.Default.Refresh, stringResource(R.string.plugins_refresh_sources))
                             }
                         }
-                        if (model.busy || (tab == PluginTab.Catalog && model.loadingSources)) {
-                            LinearProgressIndicator(Modifier.fillMaxWidth())
+                        Box {
+                            IconButton(onClick = { showMenu = true }) {
+                                Icon(Icons.Default.MoreVert, stringResource(R.string.plugins_more))
+                            }
+                            DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
+                                DropdownMenuItem(text = { Text(stringResource(R.string.plugins_import)) }, enabled = !model.busy, onClick = {
+                                    showMenu = false
+                                    pendingUpdate = null
+                                    picker.launch(pluginApkMimeTypes)
+                                })
+                                DropdownMenuItem(text = { Text(stringResource(R.string.plugins_set_sources)) }, enabled = !model.busy, onClick = {
+                                    showMenu = false
+                                    showSources = true
+                                })
+                                DropdownMenuItem(text = { Text(stringResource(R.string.plugins_check_updates)) }, enabled = !model.busy, onClick = {
+                                    showMenu = false
+                                    if (model.sources.isEmpty()) showSources = true else {
+                                        tab = PluginTab.Installed
+                                        model.checkUpdates(context)
+                                    }
+                                })
+                                DropdownMenuItem(text = { Text(stringResource(R.string.plugins_update_all)) }, enabled = !model.busy, onClick = {
+                                    showMenu = false
+                                    if (model.sources.isEmpty()) showSources = true else {
+                                        tab = PluginTab.Installed
+                                        model.updateAll(context)
+                                    }
+                                })
+                                if (BuildConfig.DEBUG && model.plugins.isNotEmpty()) {
+                                    DropdownMenuItem(text = { Text(stringResource(R.string.plugins_debug_reload)) }, enabled = !model.busy, onClick = {
+                                        showMenu = false
+                                        debugPicker.launch(pluginApkMimeTypes)
+                                    })
+                                }
+                            }
                         }
-                        key(tab) {
-                            PluginManagerList(
-                                model, tab, query, { query = it }, { showSources = true },
-                                { installedId = it }, { catalogKey = it },
-                            )
+                    }
+                },
+            )
+        },
+    ) { insets ->
+        Box(Modifier.fillMaxSize().padding(insets)) {
+            if (pluginPage != null) {
+                val pluginContext = remember(context, pluginPage) { pluginPageContext(context) }
+                Column {
+                    model.error?.let { Text(stringResource(R.string.plugins_failed, context.pluginError(it)), color = MaterialTheme.colorScheme.error) }
+                    CompositionLocalProvider(LocalContext provides pluginContext) { pluginPage.second.Content() }
+                }
+            } else {
+                Column {
+                    PrimaryTabRow(selectedTabIndex = tab.ordinal, containerColor = MaterialTheme.colorScheme.background) {
+                        for (page in PluginTab.entries) {
+                            Tab(selected = page == tab, onClick = { tab = page }, text = {
+                                Text(stringResource(page.label), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            })
                         }
+                    }
+                    if (model.busy || (tab == PluginTab.Catalog && model.loadingSources)) {
+                        LinearProgressIndicator(Modifier.fillMaxWidth())
+                    }
+                    key(tab) {
+                        PluginManagerList(
+                            model, tab, query, { query = it }, { showSources = true },
+                            { installedId = it }, { catalogKey = it },
+                        )
                     }
                 }
             }
         }
-    }
-    Box(Modifier.fillMaxSize()) {
-        if (opened == null || openedBack.isInProgress) renderPage(false)
-        if (opened != null) renderPage(true)
     }
 
     model.plugins.firstOrNull { it.id == installedId }?.let { plugin ->

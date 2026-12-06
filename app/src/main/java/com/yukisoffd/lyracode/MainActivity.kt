@@ -245,11 +245,10 @@ open class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         val pageWindow = this as? AppPageActivity
-        if (pageWindow == null) setTheme(AppIcon.fromId(AppSettings(this).appIconId).splashTheme)
+        val settings = AppSettings(this)
+        if (pageWindow == null) setTheme(AppIcon.fromId(settings.appIconId).splashTheme)
         super.onCreate(savedInstanceState)
-        if (pageWindow?.replacingLocalPage == true && Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            overrideActivityTransition(OVERRIDE_TRANSITION_OPEN, 0, 0)
-        }
+        val windowBackFallback = installNonPredictiveBackFallback(settings.predictiveBackEnabled)
         if (pageWindow == null) AppIconManager.onActivityCreated(this, restoringActivity = savedInstanceState != null)
         enableEdgeToEdge()
         if (!FirstUseConsentStore(this).isAccepted) {
@@ -259,7 +258,7 @@ open class MainActivity : ComponentActivity() {
                     darkMode = isSystemInDarkTheme(),
                     dynamicColor = false,
                     fontScale = LocalDensity.current.fontScale,
-                    settings = AppSettings(this),
+                    settings = settings,
                     settingsRevision = 0,
                     dynamicColorRevision = 0,
                 ) {
@@ -276,10 +275,8 @@ open class MainActivity : ComponentActivity() {
         UpdateManifestEasterEggRuntime.initialize(this)
         if (pageWindow == null && savedInstanceState == null) UpdateManifestEasterEggRuntime.beginFreshAppTask()
         enableAndroid17CompatibilityDiagnostics()
-        val settings = AppSettings(this)
         val startupLanguage = settings.languageMode
         val startupTranslations = PluginExtensions.registry.translations(startupLanguage)
-        if (pageWindow == null) publishPluginLauncherShortcut(this)
         val compatibilityPreferences = getSharedPreferences(COMPATIBILITY_PREFERENCES, MODE_PRIVATE)
         AppStrings.initialize(this)
         if (pageWindow == null && savedInstanceState == null) settings.clearChatInputDrafts()
@@ -336,8 +333,19 @@ open class MainActivity : ComponentActivity() {
             val systemDark = isSystemInDarkTheme()
             val systemFontScale = LocalDensity.current.fontScale
             val settingsRevision = chatController.settingsRevision.intValue
-            var predictiveBackEnabled by remember(appearanceRefresh, settingsRevision) { mutableStateOf(settings.predictiveBackEnabled) }
-            var predictiveBackStyle by remember(appearanceRefresh, settingsRevision) { mutableStateOf(settings.predictiveBackStyle) }
+            var predictiveBackEnabled by remember { mutableStateOf(settings.predictiveBackEnabled) }
+            DisposableEffect(settings) {
+                val stopObserving = settings.observePredictiveBackEnabled {
+                    predictiveBackEnabled = settings.predictiveBackEnabled
+                    windowBackFallback.isEnabled = !predictiveBackEnabled
+                }
+                onDispose { stopObserving() }
+            }
+            if (pageWindow == null) {
+                LaunchedEffect(predictiveBackEnabled) {
+                    publishPluginLauncherShortcut(this@MainActivity)
+                }
+            }
             if (pluginLanguageTag(startupLanguage) != null) {
                 LaunchedEffect(startupLanguage) {
                     PluginExtensions.active.collect { catalog ->
@@ -375,7 +383,6 @@ open class MainActivity : ComponentActivity() {
             }.coerceIn(AppSettings.MIN_FONT_SCALE, AppSettings.MAX_FONT_SCALE)
             val darkMode = settings.resolveDarkMode(themeMode, systemDark)
             CompositionLocalProvider(
-                LocalPredictiveBackStyle provides predictiveBackStyle,
                 LocalActivityResultRegistryOwner provides this@MainActivity,
                 LocalOnBackPressedDispatcherOwner provides this@MainActivity,
             ) {
@@ -426,14 +433,7 @@ open class MainActivity : ComponentActivity() {
                                     settings.dynamicColorEnabled = it
                                 },
                                 predictiveBackEnabled = predictiveBackEnabled,
-                                onPredictiveBackChange = {
-                                    predictiveBackEnabled = it
-                                    settings.predictiveBackEnabled = it
-                                },
-                                onPredictiveBackStyleChange = {
-                                    settings.predictiveBackStyle = it
-                                    predictiveBackStyle = it
-                                },
+                                onPredictiveBackChange = { settings.predictiveBackEnabled = it },
                                 languageMode = languageMode,
                                 onLanguageModeChange = {
                                     val normalized = AppSettings.normalizeLanguageMode(it)
@@ -460,8 +460,8 @@ open class MainActivity : ComponentActivity() {
                                 },
                                 windowPage = pageWindow?.page,
                                 windowSettingsDetail = pageWindow?.settingsDetail,
-                                openPageWindow = { page, detail, replacingLocalPage ->
-                                    startActivity(AppPageActivity.intent(this@MainActivity, page, detail, replacingLocalPage))
+                                openPageWindow = { page, detail ->
+                                    startActivity(AppPageActivity.intent(this@MainActivity, page, detail))
                                 },
                                 closePageWindow = ::finish,
                             )

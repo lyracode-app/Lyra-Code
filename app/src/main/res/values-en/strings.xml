@@ -766,11 +766,6 @@
     <string name="workspace_hint">Workspace Hint</string>
     <string name="label_dynamic_color">Dynamic Color</string>
     <string name="predictive_back_title">Predictive back gesture</string>
-    <string name="predictive_back_style">Back animation style</string>
-    <string name="predictive_back_single_direction">Android system animation</string>
-    <string name="predictive_back_single_direction_desc">Use the system return animation when leaving a page window.</string>
-    <string name="predictive_back_follow_edge">Follow swipe edge</string>
-    <string name="predictive_back_follow_edge_desc">The page slides right from the left edge and left from the right edge.</string>
     <string name="menu_theme_mode">Menu Theme Mode</string>
     <string name="menu_font_size">Font size</string>
     <string name="menu_refresh_rate">Refresh rate</string>
@@ -2152,6 +2147,13 @@
     <string name="log_search">Search model, URL, command or fields</string>
     <string name="log_filter_all">All</string>
     <string name="log_load_more">Load more</string>
+    <string name="log_loading">Loading logs…</string>
+    <string name="log_deleting">Deleting log…</string>
+    <string name="log_clearing">Clearing logs…</string>
+    <string name="log_deleted">Log deleted</string>
+    <string name="log_cleared">Logs cleared</string>
+    <string name="log_load_failed">Could not load logs. Tap Refresh to retry.</string>
+    <string name="log_delete_failed">Could not delete logs. Please try again.</string>
     <string name="log_raw_text">Raw text</string>
     <string name="log_previous">Previous</string>
     <string name="log_next">Next</string>

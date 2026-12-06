@@ -1,52 +1,48 @@
 package com.yukisoffd.lyracode.plugins
 
-import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.content.res.Resources
-import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
-import androidx.activity.enableEdgeToEdge
-import androidx.compose.runtime.Composable
+import androidx.activity.OnBackPressedCallback
 import androidx.lifecycle.lifecycleScope
-import com.yukisoffd.lyracode.PredictiveBackStyle
-import com.yukisoffd.lyracode.R
 import com.yukisoffd.lyracode.data.AppSettings
+import com.yukisoffd.lyracode.installNonPredictiveBackFallback
 import com.yukisoffd.lyracode.localizedContext
-import com.yukisoffd.lyracode.rememberPredictiveBackGestureState
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 private const val LANGUAGE_MODE = "com.yukisoffd.lyracode.plugin.LANGUAGE_MODE"
-private const val FOLLOW_BACK_EDGE = "com.yukisoffd.lyracode.plugin.FOLLOW_BACK_EDGE"
-private var lastPluginBackEdgePreference: Boolean? = null
+private const val PREDICTIVE_BACK_ENABLED = "com.yukisoffd.lyracode.plugin.PREDICTIVE_BACK_ENABLED"
+private var lastPluginPredictiveBackEnabled: Boolean? = null
 
 internal fun Intent.withPluginPagePreferences(context: Context): Intent {
     val settings = AppSettings(context)
-    return putExtra(LANGUAGE_MODE, settings.languageMode).putExtra(FOLLOW_BACK_EDGE, settings.followPluginBackEdge())
+    return putExtra(LANGUAGE_MODE, settings.languageMode).putExtra(PREDICTIVE_BACK_ENABLED, settings.predictiveBackEnabled)
 }
 
 internal fun Intent.pluginLanguageMode() = getStringExtra(LANGUAGE_MODE)
+internal fun Intent.pluginPredictiveBackEnabled(): Boolean? =
+    if (hasExtra(PREDICTIVE_BACK_ENABLED)) getBooleanExtra(PREDICTIVE_BACK_ENABLED, false) else null
 
 abstract class LocalizedPluginActivity : ComponentActivity() {
     private var localizedResources: Resources? = null
     private var languageMode: String? = null
-    protected open val supportsPageBackAnimation: Boolean get() = false
-    internal var followsBackEdge = false
-        private set
+    protected open val usesPredictiveBackPreference: Boolean get() = false
+    private var windowBackFallback: OnBackPressedCallback? = null
 
     override fun getResources(): Resources = localizedResources ?: super.getResources()
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        followsBackEdge = supportsPageBackAnimation && intent.followsPluginBackEdge(this)
-        if (followsBackEdge) setTheme(R.style.Theme_LyraCode_PluginEdgeBack)
         val mode = intent.pluginLanguageMode() ?: lastLanguageMode ?: AppSettings(this).languageMode
         languageMode = mode
         lastLanguageMode = mode
         if (mode != AppSettings.LANGUAGE_SYSTEM) localizedResources = baseContext.localizedContext(mode).resources
         super.onCreate(savedInstanceState)
-        if (followsBackEdge) enablePluginBackPreview()
+        if (usesPredictiveBackPreference) {
+            windowBackFallback = installNonPredictiveBackFallback(intent.resolvePluginPredictiveBackEnabled(this))
+        }
         if (pluginLanguageTag(mode) != null) {
             val initial = PluginExtensions.registry.translations(mode)
             lifecycleScope.launch {
@@ -60,10 +56,8 @@ abstract class LocalizedPluginActivity : ComponentActivity() {
         super.onNewIntent(intent)
         val mode = intent.pluginLanguageMode()
         setIntent(intent)
-        if ((mode != null && mode != languageMode) ||
-            (supportsPageBackAnimation && followsBackEdge != intent.followsPluginBackEdge(this))) {
-            recreate()
-        }
+        windowBackFallback?.isEnabled = !intent.resolvePluginPredictiveBackEnabled(this)
+        if (mode != null && mode != languageMode) recreate()
     }
 
     companion object {
@@ -73,34 +67,11 @@ abstract class LocalizedPluginActivity : ComponentActivity() {
     }
 }
 
-internal fun AppSettings.followPluginBackEdge() =
-    predictiveBackEnabled && predictiveBackStyle == PredictiveBackStyle.FOLLOW_EDGE
-
-internal fun Intent.followsPluginBackEdge(context: Context): Boolean {
-    if (hasExtra(FOLLOW_BACK_EDGE)) {
-        return getBooleanExtra(FOLLOW_BACK_EDGE, false).also { lastPluginBackEdgePreference = it }
+internal fun Intent.resolvePluginPredictiveBackEnabled(context: Context): Boolean {
+    // Plugin pages can launch each other in :plugins, where SharedPreferences can be stale.
+    pluginPredictiveBackEnabled()?.let {
+        lastPluginPredictiveBackEnabled = it
+        return it
     }
-    return lastPluginBackEdgePreference ?: AppSettings(context).followPluginBackEdge()
-}
-
-@Composable
-internal fun LocalizedPluginActivity.rememberPluginWindowBack(enabled: Boolean = true) =
-    rememberPredictiveBackGestureState(enabled = enabled && followsBackEdge, retainCompletedState = true) {
-        finishPluginBackGesture()
-    }
-
-internal fun ComponentActivity.enablePluginBackPreview() {
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) setTranslucent(true)
-    enableEdgeToEdge()
-}
-
-internal fun ComponentActivity.finishPluginBackGesture() {
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-        overrideActivityTransition(Activity.OVERRIDE_TRANSITION_CLOSE, 0, 0)
-    }
-    finish()
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-        @Suppress("DEPRECATION")
-        overridePendingTransition(0, 0)
-    }
+    return lastPluginPredictiveBackEnabled ?: AppSettings(context).predictiveBackEnabled
 }
