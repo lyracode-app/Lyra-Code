@@ -2311,7 +2311,7 @@ class OpenAiAgent(
         val startedAt = System.currentTimeMillis()
         Log.d(
             AGENT_TAG,
-            "tool_start conversation=$conversationId name=${call.name} args=${if (deviceBridge) "[foreground approval]" else call.rawArguments.take(LOG_ARGUMENT_CHARS)}",
+            "tool_start conversation=$conversationId name=${call.name} args=${if (deviceBridge || call.name == BROWSER_PAGE_TOOL) "[redacted]" else call.rawArguments.take(LOG_ARGUMENT_CHARS)}",
         )
         subAgentToolAccessError(conversationId, call.name)?.let { error ->
             val output = ToolExecution(error, ok = false).toToolOutputJson(call.name, ok = false)
@@ -2350,6 +2350,11 @@ class OpenAiAgent(
                     "ERROR: FOREGROUND_CONFIRMATION_REQUIRED\nSMTP sending is unavailable through approval-bypassing entry points. Ask the user to send from a foreground chat and approve the exact message.",
                     ok = false,
                 )
+            }
+            val usesWebLogin = (call.name == "read_web_page" || call.name == BROWSER_PAGE_TOOL) && args.optBoolean("use_login")
+            val operatesWebControl = call.name == BROWSER_PAGE_TOOL && args.optString("action") in browserApprovalActions
+            if ((skipApproval || deviceBridge) && (usesWebLogin || operatesWebControl)) {
+                return@runCatching ToolExecution("ERROR: FOREGROUND_CONFIRMATION_REQUIRED", ok = false)
             }
             val approval = when {
                 plugin != null -> ToolApprovalRequest(
@@ -2494,7 +2499,11 @@ class OpenAiAgent(
                     }
                 }
                 "web_search" -> ToolExecution(webAgent.search(args.getString("query"), args.optInt("limit", 6)))
-                "read_web_page" -> ToolExecution(webAgent.readPage(args.getString("url")))
+                "read_web_page" -> ToolExecution(webAgent.readPage(args.getString("url"), args.optBoolean("use_login")))
+                BROWSER_PAGE_TOOL -> {
+                    val result = webAgent.operateBrowser(conversationId, args)
+                    ToolExecution(result, ok = JSONObject(result).optString("status") in setOf("ready", "closed"))
+                }
                 "mark_web_sources" -> ToolExecution(webSourceMarkResult(args))
                 "create_widget" -> {
                     com.yukisoffd.lyracode.widgets.validateWidget(context, args.getString("source"))
@@ -3767,7 +3776,7 @@ class OpenAiAgent(
         )
     }
 
-    private fun approvalFor(conversationId: Long, call: ToolCall): ToolApprovalRequest? {
+    private suspend fun approvalFor(conversationId: Long, call: ToolCall): ToolApprovalRequest? {
         val args = call.arguments
         return when (call.name) {
             "write_file", "edit_file" -> ToolApprovalRequest(
@@ -3954,6 +3963,13 @@ class OpenAiAgent(
                 "通过 SMTP 发送邮件：${args.optString("subject")}",
                 "将立即向 ${args.optJSONArray("to") ?: JSONArray()} 发送邮件。请核对全部收件人、正文、回复引用和附件；发送后可能无法撤回，且本次确认不会被记忆或跳过。",
             )
+            BROWSER_PAGE_TOOL -> if (args.optString("action") in browserApprovalActions) {
+                val (site, label) = webAgent.browserActionTarget(conversationId, args)
+                ToolApprovalRequest(conversationId, call.name, call.rawArguments,
+                    uiText(R.string.approval_browser_page, args.optString("action"), label),
+                    uiText(R.string.approval_browser_page_risk, site),
+                )
+            } else null
             "ssh_exec" -> ToolApprovalRequest(
                 conversationId,
                 call.name,
@@ -4718,6 +4734,7 @@ class OpenAiAgent(
     "run_command",
             "web_search",
             "read_web_page",
+            BROWSER_PAGE_TOOL,
             "mark_web_sources",
             "manage_app_config",
             "get_current_time",

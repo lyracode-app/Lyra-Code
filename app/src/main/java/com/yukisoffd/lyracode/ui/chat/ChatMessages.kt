@@ -425,7 +425,7 @@ internal fun ToolApprovalDialog(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                if (pending.request.toolName != "send_email") {
+                if (canRememberToolApproval(pending.request.toolName)) {
                     TextButton(
                         onClick = { onApprove(true) },
                         modifier = Modifier.fillMaxWidth(),

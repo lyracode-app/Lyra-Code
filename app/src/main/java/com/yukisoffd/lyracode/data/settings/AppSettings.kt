@@ -846,6 +846,15 @@ class AppSettings(context: Context) {
             .putString(KEY_WEB_SEARCH_BLACKLIST, normalizeWebSearchBlacklistText(value))
             .apply()
 
+    var nativeWebAdBlocking: Boolean
+        get() = plainPrefs.getBoolean("native_web_ad_blocking", true)
+        set(value) = plainPrefs.edit().putBoolean("native_web_ad_blocking", value).apply()
+
+    // The user's local authorization to reuse a WebView login is device-specific.
+    var nativeWebLoginOrigin: String
+        get() = plainPrefs.getString("native_web_login_origin", "").orEmpty()
+        set(value) = plainPrefs.edit().putString("native_web_login_origin", value).apply()
+
     fun webSearchBlockedHosts(): Set<String> =
         webSearchBlacklistText
             .lineSequence()

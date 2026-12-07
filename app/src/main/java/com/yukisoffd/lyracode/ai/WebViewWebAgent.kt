@@ -1,30 +1,31 @@
 package com.yukisoffd.lyracode.ai
 
-import android.annotation.SuppressLint
 import android.content.Context
 import android.net.Uri
-import android.os.Handler
-import android.os.Looper
+import android.util.Base64
 import android.util.Log
-import android.webkit.CookieManager
-import android.webkit.WebResourceRequest
-import android.webkit.WebView
-import android.webkit.WebViewClient
 import com.yukisoffd.lyracode.data.AppSettings
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.HttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
 import org.json.JSONArray
 import org.json.JSONObject
+import org.jsoup.Jsoup
+import java.io.IOException
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
 data class WebSearchResult(
     val title: String,
@@ -40,20 +41,22 @@ data class WebPageResult(
     val url: String,
     val text: String,
     val extraction: String = "unknown",
+    val accessBlocked: Boolean = false,
 )
 
 class WebViewWebAgent internal constructor(
     context: Context,
     private val settings: AppSettings,
     private val deepSeekClient: DeepSeekWebClient,
+    private val httpClient: OkHttpClient = nativeHttpClient,
 ) {
     constructor(context: Context, settings: AppSettings) : this(context, settings, DeepSeekWebClient())
 
-    private val context = context
-    private val httpClient = OkHttpClient.Builder()
-        .connectTimeout(6, TimeUnit.SECONDS)
-        .readTimeout(8, TimeUnit.SECONDS)
-        .build()
+    private val browser = NativeWebBrowser(context, settings)
+    internal suspend fun operateBrowser(conversationId: Long, args: JSONObject): String = browser.operate(conversationId, args)
+
+    internal suspend fun browserActionTarget(conversationId: Long, args: JSONObject): Pair<String, String> =
+        browser.actionTarget(conversationId, args)
 
     suspend fun search(query: String, limit: Int = 6): String {
         val cleanQuery = query.trim()
@@ -62,28 +65,38 @@ class WebViewWebAgent internal constructor(
         if (deepSeek.enabled) return deepSeekClient.search(deepSeek, cleanQuery, limit)
         val maxResults = limit.coerceIn(1, 10)
         val engines = listOf(
-            SearchEngine("DuckDuckGo", "https://html.duckduckgo.com/html/?q=${Uri.encode(cleanQuery)}"),
-            SearchEngine("Google", "https://www.google.com/search?hl=zh-CN&q=${Uri.encode(cleanQuery)}"),
-            SearchEngine("Bing", "https://www.bing.com/search?q=${Uri.encode(cleanQuery)}"),
-            SearchEngine("Bing China", "https://cn.bing.com/search?q=${Uri.encode(cleanQuery)}"),
-            SearchEngine("Baidu", "https://www.baidu.com/s?wd=${Uri.encode(cleanQuery)}"),
-        )
-        var lastError = ""
-        val results = (withTimeoutOrNull(18_000L) { httpSearch(engines, cleanQuery, maxResults * 4) } ?: emptyList())
-            .takeIf { it.isNotEmpty() }
-            ?: engines.firstNotNullOfOrNull { engine ->
-                runCatching {
-                    val json = loadAndEvaluate(url = engine.url, script = searchScript(maxResults), timeoutMs = 4_000L)
-                    rankSearchResults(cleanQuery, parseSearchResults(json), maxResults).takeIf { it.isNotEmpty() }
-                }.onFailure {
-                    lastError = "${engine.name}: ${it::class.java.simpleName}: ${it.message.orEmpty()}"
-                    Log.w(TAG, "WebView search failed: ${engine.url}", it)
-                }.getOrNull()
-            }.orEmpty()
+            SearchEngine("DuckDuckGo", "https://html.duckduckgo.com/html/?q=${Uri.encode(cleanQuery)}",
+                ".result", "a.result__a", ".result__snippet"),
+            SearchEngine("Google", "https://www.google.com/search?q=${Uri.encode(cleanQuery)}",
+                "#search .MjjYud, #search .g, #main .Gx5Zad", "a:has(h3)", ".VwiC3b, .aCOpRe, .BNeawe.s3v9rd"),
+            SearchEngine("Bing", "https://www.bing.com/search?q=${Uri.encode(cleanQuery)}",
+                "#b_results li.b_algo", "h2 a", ".b_caption p, .b_snippet"),
+            SearchEngine("Bing China", "https://cn.bing.com/search?q=${Uri.encode(cleanQuery)}",
+                "#b_results li.b_algo", "h2 a", ".b_caption p, .b_snippet"),
+            SearchEngine("Baidu", "https://www.baidu.com/s?wd=${Uri.encode(cleanQuery)}",
+                "#content_left .result, #content_left .c-container", "h3 a", ".c-abstract, .c-span-last"),
+        ).filter { blockedHostFor(it.url) == null }
+        val candidates = httpSearch(engines, maxResults * 4)
+        val staticRows = candidates.flatMap { it.rows }
+        val staticResults = rankSearchResults(cleanQuery, staticRows, maxResults)
+        val results = if (staticResults.size >= maxResults) staticResults else {
+            val rendered = coroutineScope {
+                candidates.filter { it.canRender && rankSearchResults(cleanQuery, it.rows, maxResults).size < maxResults }
+                    .map { (engine) ->
+                        async {
+                            attemptWeb("Rendered search failed for ${engine.name}") {
+                                browser.render(engine.url, searchScript(engine, maxResults * 4), 16_000, 3_500,
+                                    parse = { parseSearchResults(it, engine) }, useful = { it.isNotEmpty() })
+                            }.orEmpty()
+                        }
+                    }.awaitAll().flatten()
+            }
+            rankSearchResults(cleanQuery, staticRows + rendered, maxResults)
+        }
         val blockedHosts = settings.webSearchBlockedHosts()
         if (results.isEmpty()) {
             val blockedNote = if (blockedHosts.isNotEmpty()) " User-blocked domains: ${blockedHosts.joinToString(", ")}." else ""
-            return "WEB_SEARCH_EMPTY: No relevant result was found.$blockedNote last_error=$lastError. Refine the query or use another trustworthy source."
+            return "WEB_SEARCH_EMPTY: No relevant result was found.$blockedNote Refine the query or use another trustworthy source."
         }
         return buildString {
             appendLine("WEB_SEARCH_RESULTS schema=lyra_web_search_v2")
@@ -103,75 +116,110 @@ class WebViewWebAgent internal constructor(
         }.trim()
     }
 
-    private suspend fun httpSearch(engines: List<SearchEngine>, query: String, limit: Int): List<WebSearchResult> = coroutineScope {
-        val collected = engines.map { engine ->
+    private suspend fun httpSearch(engines: List<SearchEngine>, limit: Int): List<EngineResults> = coroutineScope {
+        engines.map { engine ->
             async(Dispatchers.IO) {
-                runCatching {
-                    val results = when (engine.name) {
-                        "DuckDuckGo" -> parseLinksFromHtml(httpGet(engine.url), limit)
-                        "Bing" -> parseBingRss(httpGet("https://www.bing.com/search?q=${Uri.encode(query)}&format=rss"), limit)
-                            .ifEmpty { parseLinksFromHtml(httpGet(engine.url), limit) }
-                        "Bing China" ->
-                            parseBingRss(httpGet("https://cn.bing.com/search?q=${Uri.encode(query)}&format=rss"), limit)
-                                .ifEmpty { parseLinksFromHtml(httpGet(engine.url), limit) }
-                        else -> parseLinksFromHtml(httpGet(engine.url), limit)
+                var canRender = true
+                val rows = attemptWeb("HTTP search failed for ${engine.name}") {
+                    withTimeoutOrNull(12_000) {
+                        try {
+                            val rss = if (engine.name.startsWith("Bing")) {
+                                try {
+                                    parseBingRss(httpGetDocument("${engine.url}&format=rss").body, limit, engine)
+                                } catch (error: WebNavigationFailure) {
+                                    if (error.status != "http_error") throw error
+                                    emptyList()
+                                }
+                            } else emptyList()
+                            rss.ifEmpty { parseSearchHtml(httpGetDocument(engine.url), limit, engine) }
+                        } catch (error: WebNavigationFailure) {
+                            canRender = error.status !in STOP_STATUSES
+                            emptyList()
+                        }
                     }
-                    results.map { it.copy(source = engine.name) }
-                }.onFailure {
-                    Log.w(TAG, "HTTP search failed: ${engine.name}", it)
-                }.getOrDefault(emptyList())
+                }.orEmpty()
+                EngineResults(engine, rows, canRender)
             }
-        }.awaitAll().flatten()
-        rankSearchResults(query, collected, limit)
+        }.awaitAll()
     }
-    suspend fun readPage(url: String): String {
+    suspend fun readPage(url: String, useLogin: Boolean = false): String {
         val cleanUrl = url.trim()
         val deepSeek = settings.deepSeekFetchConfig
-        if (deepSeek.enabled) return deepSeekClient.readPage(deepSeek, cleanUrl)
-        require(cleanUrl.startsWith("http://") || cleanUrl.startsWith("https://")) { "read_web_page supports only http:// and https:// URLs." }
-        blockedHostFor(cleanUrl)?.let { blocked ->
-            return "WEB_PAGE_READ_RESULT schema=lyra_web_page_v2\nstatus: blocked_by_user\ntitle: \nurl: $cleanUrl\nnote: The user blocked domain $blocked.\n\nThe page was not read. Do not bypass the block; use another source."
+        if (deepSeek.enabled) {
+            require(!useLogin) { "Use browser_page to access the on-device login while DeepSeek Fetch is enabled." }
+            return deepSeekClient.readPage(deepSeek, cleanUrl)
         }
-        var page = runCatching {
-            val json = loadAndEvaluate(url = cleanUrl, script = pageScript(), timeoutMs = 10_000L)
-            parsePage(json)
-        }.onFailure {
-            Log.w(TAG, "WebView read page failed: $cleanUrl", it)
-        }.getOrElse {
-            withTimeoutOrNull(8_000L) { httpReadFallback(cleanUrl) }
-                ?: WebPageResult("", cleanUrl, "Page read timed out. Try another source or retry once if the page is essential.", "timeout")
+        val target = requireNotNull(webUrl(cleanUrl)) { "read_web_page supports only HTTP and HTTPS web URLs." }
+        settings.blockedWebHost(target.host)?.let { host ->
+            return formatPage(WebPageResult("", cleanUrl, "", "webview"), "blocked_by_user", "The user blocked domain $host.")
         }
-        if (pageReadStatus(page.text) != "readable") {
-            val fallback = withTimeoutOrNull(8_000L) { runCatching { httpReadFallback(cleanUrl) }.getOrNull() }
-            if (fallback != null && pageReadStatus(fallback.text) != "blocked_or_dynamic" && contentQuality(fallback.text) > contentQuality(page.text)) {
-                page = fallback
+        val origin = if (useLogin) browser.loginOrigin(target) else null
+        var failure: WebNavigationFailure? = null
+        val rendered = attemptWeb("WebView page read failed") {
+            try {
+                browser.render(target.toString(), browser.pageScript(), 20_000, 5_000, origin, ::parsePage) {
+                    !it.accessBlocked && pageReadStatus(it.text) == "readable"
+                }
+            } catch (error: WebNavigationFailure) {
+                failure = error
+                null
             }
         }
-        val status = pageReadStatus(page.text)
-        val note = when (status) {
-            "blocked_or_dynamic" -> "note: Access protection or dynamic rendering prevented reliable extraction. Do not use this page as factual evidence; choose another source."
-            "limited" -> "note: Only limited text was extracted. Verify important claims with another readable source."
-            else -> "note: Readable page text was extracted. Evaluate source quality before relying on it."
+        failure?.takeIf { it.status in STOP_STATUSES || it.status == "http_error" }?.let {
+            return formatPage(WebPageResult("", cleanUrl, "", "webview"), it.status, it.message.orEmpty())
         }
-        return "WEB_PAGE_READ_RESULT schema=lyra_web_page_v2\nstatus: $status\ntitle: ${page.title}\nurl: ${page.url}\nextraction: ${page.extraction}\n$note\n\n${page.text.ifBlank { "No readable body text was extracted. Use another source." }}"
+        if (rendered?.accessBlocked == true) {
+            return formatPage(rendered, "blocked_or_dynamic", "This page requires sign-in or interactive verification.")
+        }
+        var page = rendered
+        if (origin == null && (page == null || page.text.isBlank())) {
+            val fallback = attemptWeb("HTTP page read failed") {
+                try {
+                    withTimeoutOrNull(8_000) { httpReadFallback(target.toString()) }
+                } catch (error: WebNavigationFailure) {
+                    failure = error
+                    null
+                }
+            }
+            if (fallback != null) page = fallback
+        }
+        if (page == null) return formatPage(WebPageResult("", cleanUrl, "", "unavailable"),
+            failure?.status ?: "timeout", failure?.message ?: "Page read timed out.")
+        val status = if (page.accessBlocked) "blocked_or_dynamic" else pageReadStatus(page.text)
+        val note = when (status) {
+            "blocked_or_dynamic" -> "This page requires sign-in or interactive verification."
+            "limited" -> "Only limited text was extracted. Open the page with browser_page if interaction is needed."
+            else -> "Readable page text was extracted. Evaluate source quality before relying on it."
+        }
+        return formatPage(page, status, note)
+    }
+
+    private fun formatPage(page: WebPageResult, status: String, note: String) =
+        "WEB_PAGE_READ_RESULT schema=lyra_web_page_v2\nstatus: $status\ntitle: ${page.title}\nurl: ${page.url}\nextraction: ${page.extraction}\nnote: $note\n\n${page.text}"
+
+    private inline fun <T> attemptWeb(message: String, action: () -> T): T? = try {
+        action()
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (error: Exception) {
+        Log.w(TAG, "$message (${error.javaClass.simpleName})")
+        null
     }
 
     private fun rankSearchResults(query: String, results: List<WebSearchResult>, limit: Int): List<WebSearchResult> {
         val tokens = queryTokens(query)
-        val seen = mutableSetOf<String>()
         val ranked = results.asSequence()
             .mapNotNull { result ->
                 val url = canonicalSearchUrl(result.url)
                 if (url.isBlank() || isSearchEngineUrl(url) || isBlockedUrl(url)) return@mapNotNull null
-                val dedupeKey = url.removePrefix("https://").removePrefix("http://").removePrefix("www.")
-                if (!seen.add(dedupeKey)) return@mapNotNull null
                 val title = result.title.trim().take(200)
                 if (title.length < 2) return@mapNotNull null
                 val scored = scoreSearchResult(query, tokens, result.copy(title = title, url = url))
                 result.copy(title = title, url = url, score = scored.first, reason = scored.second)
             }
             .filter { it.score >= MIN_RELEVANCE_SCORE }
-            .sortedWith(compareByDescending<WebSearchResult> { it.score }.thenBy { it.title.length })
+            .sortedWith(compareByDescending<WebSearchResult> { it.score }.thenByDescending { it.snippet.length })
+            .distinctBy { it.url.removePrefix("https://").removePrefix("http://").removePrefix("www.").removeSuffix("/") }
             .toList()
         val hostCounts = mutableMapOf<String, Int>()
         return ranked.filter { result ->
@@ -271,415 +319,204 @@ class WebViewWebAgent internal constructor(
         return tokens.take(16)
     }
     private fun canonicalSearchUrl(url: String): String {
-        val parsed = runCatching { Uri.parse(url.trim()) }.getOrNull() ?: return ""
-        val scheme = parsed.scheme.orEmpty().lowercase()
-        if (scheme != "http" && scheme != "https") return ""
-        val host = parsed.host.orEmpty().lowercase()
-        if (host.isBlank()) return ""
-        val path = parsed.path.orEmpty().ifBlank { "/" }
-        val query = parsed.queryParameterNames
-            .filterNot { it.lowercase() in TRACKING_QUERY_PARAMS }
-            .sorted()
-            .joinToString("&") { name ->
-                val value = parsed.getQueryParameter(name).orEmpty()
-                "${Uri.encode(name)}=${Uri.encode(value)}"
-            }
-        return buildString {
-            append(scheme).append("://").append(host).append(path)
-            if (query.isNotBlank()) append("?").append(query)
-        }.trimEnd('/')
+        val parsed = webUrl(url) ?: return ""
+        if (settings.nativeWebAdBlocking && parsed.isWebAd()) return ""
+        return parsed.newBuilder().apply {
+            parsed.queryParameterNames.filter { it.lowercase() in TRACKING_QUERY_PARAMS || it.startsWith("utm_", true) }
+                .forEach(::removeAllQueryParameters)
+        }.build().toString()
     }
 
     private fun pageReadStatus(text: String): String {
         val clean = text.trim()
-        val lower = clean.lowercase()
-        val blockedSignals = listOf(
-            "access denied",
-            "forbidden",
-            "403",
-            "cloudflare",
-            "just a moment",
-            "verify you are human",
-            "enable javascript",
-            "请完成安全验证",
-            "人机验证",
-            "登录后查看",
-            "网页读取超时",
-        )
-        val blockedPrefix = lower.take(2_000)
         return when {
-            blockedSignals.any { blockedPrefix.contains(it) } && clean.length < 4_000 -> "blocked_or_dynamic"
-            clean.length < 600 -> "limited"
+            ACCESS_GATE.containsMatchIn(clean.lineSequence().firstOrNull().orEmpty().trim()) && clean.length < 2_000 -> "blocked_or_dynamic"
+            clean.length < 180 -> "limited"
             else -> "readable"
         }
     }
 
-    @SuppressLint("SetJavaScriptEnabled")
-    private suspend fun loadAndEvaluate(url: String, script: String, timeoutMs: Long): String = withContext(Dispatchers.Main) {
-        withTimeout(timeoutMs) {
-            val webView = WebView(context)
-            webView.settings.javaScriptEnabled = true
-            webView.settings.domStorageEnabled = true
-            webView.settings.loadsImagesAutomatically = false
-            webView.settings.blockNetworkImage = true
-            webView.settings.userAgentString = DESKTOP_USER_AGENT
-            CookieManager.getInstance().setAcceptCookie(true)
-            CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true)
-            try {
-                suspendCancellableCoroutine { continuation ->
-                    var evaluated = false
-                    fun evaluate(view: WebView) {
-                        if (evaluated || !continuation.isActive) return
-                        evaluated = true
-                        // This WebView is never attached to a window. View.postDelayed would
-                        // leave the action waiting in its attach queue instead of evaluating.
-                        Handler(Looper.getMainLooper()).postDelayed({
-                            if (!continuation.isActive) return@postDelayed
-                            view.evaluateJavascript(script) { value ->
-                                Log.d(TAG, "Loaded $url, resultChars=${value?.length ?: 0}")
-                                if (continuation.isActive) continuation.resume(value.orEmpty())
-                            }
-                        }, 1_200L)
-                    }
-                    continuation.invokeOnCancellation { webView.destroy() }
-
-                    webView.webViewClient = object : WebViewClient() {
-                        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean = false
-
-                        override fun onPageFinished(view: WebView, loadedUrl: String) {
-                            evaluate(view)
-                        }
-                    }
-                    Log.d(TAG, "Loading $url")
-                    webView.loadUrl(url)
-                }.also {
-                    webView.destroy()
-                }
-            } catch (error: Throwable) {
-                webView.destroy()
-                throw error
-            }
-        }
-    }
-
-    private fun searchScript(limit: Int): String = """
+    private fun searchScript(engine: SearchEngine, limit: Int): String = """
         (function() {
-            const anchors = Array.from(document.querySelectorAll('a'));
             const rows = [];
-            const seen = new Set();
-            for (const a of anchors) {
-                let href = a.href || '';
-                let title = (a.innerText || a.textContent || '').replace(/\s+/g, ' ').trim();
-                if (!href || !title || title.length < 2) continue;
-                try {
-                    const parsed = new URL(href);
-                    const uddg = parsed.searchParams.get('uddg');
-                    if (uddg) href = decodeURIComponent(uddg);
-                    const googleTarget = parsed.searchParams.get('q');
-                    if (parsed.hostname.includes('google.') && googleTarget && /^https?:\/\//i.test(googleTarget)) href = googleTarget;
-                    const baiduTarget = parsed.searchParams.get('url');
-                    if (parsed.hostname.includes('baidu.') && baiduTarget && /^https?:\/\//i.test(baiduTarget)) href = baiduTarget;
-                } catch (error) {}
-                if (!/^https?:\/\//i.test(href)) continue;
-                if (isSearchEngineUrl(href)) continue;
-                if (seen.has(href)) continue;
-                seen.add(href);
-                let parent = a.closest('div, article, li') || a.parentElement;
-                let snippet = parent ? (parent.innerText || '').replace(/\s+/g, ' ').trim() : '';
-                if (snippet.startsWith(title)) snippet = snippet.slice(title.length).trim();
-                rows.push({ title, url: href, snippet });
-                if (rows.length >= $limit) break;
-            }
-            function isSearchEngineUrl(url) {
-                try {
-                    const parsed = new URL(url);
-                    const host = parsed.hostname;
-                    const path = parsed.pathname;
-                    return (host.includes('google.') && path.startsWith('/search')) ||
-                        (host.includes('bing.com') && path.startsWith('/search')) ||
-                        (host.includes('baidu.com') && (path === '/s' || path.startsWith('/s?')));
-                } catch (error) {
-                    return false;
-                }
+            for (const item of document.querySelectorAll(__ROWS__)) {
+                if (item.closest('[data-text-ad],.b_ad,.result--ad,#tads,#bottomads')) continue;
+                const link = item.querySelector(__LINKS__);
+                if (!link || !link.getClientRects().length) continue;
+                const url = item.getAttribute('data-landurl') || link.href;
+                const title = (link.querySelector('h3')?.innerText || link.innerText || '').trim();
+                const snippet = (item.querySelector(__SNIPPETS__)?.innerText || '').trim();
+                if (title && url) rows.push({ title, url, snippet });
+                if (rows.length >= __LIMIT__) break;
             }
             return rows;
         })()
     """.trimIndent()
+        .replace("__ROWS__", JSONObject.quote(engine.rows))
+        .replace("__LINKS__", JSONObject.quote(engine.links))
+        .replace("__SNIPPETS__", JSONObject.quote(engine.snippets))
+        .replace("__LIMIT__", limit.toString())
 
-    private fun pageScript(): String = """
-        (function() {
-            const remove = 'script,style,noscript,svg,canvas,iframe,nav,footer,header,aside,form,[role="navigation"],[role="dialog"],.cookie,.cookies,.advertisement,.ads,.sidebar';
-            const normalize = value => (value || '').replace(/\n{3,}/g, '\n\n').replace(/[ \t]{2,}/g, ' ').trim();
-            const structured = [];
-            const visitJson = value => {
-                if (!value) return;
-                if (Array.isArray(value)) return value.forEach(visitJson);
-                if (typeof value !== 'object') return;
-                for (const [key, child] of Object.entries(value)) {
-                    if (typeof child === 'string' && ['articlebody', 'text', 'content'].includes(key.toLowerCase()) && child.length > 300) structured.push(child);
-                    else if (typeof child === 'object') visitJson(child);
-                }
-            };
-            document.querySelectorAll('script[type="application/ld+json"],script#__NEXT_DATA__').forEach(node => {
-                try { visitJson(JSON.parse(node.textContent || '')); } catch (error) {}
-            });
-            const selectors = ['article', 'main', '[role="main"]', '[itemprop="articleBody"]', '.article-body', '.article-content', '.post-content', '.entry-content', '#article', '#content'];
-            const candidates = [];
-            for (const selector of selectors) document.querySelectorAll(selector).forEach(node => candidates.push(node));
-            if (document.body) candidates.push(document.body);
-            let bestText = '';
-            let bestScore = -1;
-            for (const node of candidates) {
-                const clone = node.cloneNode(true);
-                clone.querySelectorAll(remove).forEach(child => child.remove());
-                const text = normalize(clone.innerText || clone.textContent || '');
-                if (!text) continue;
-                const links = Array.from(clone.querySelectorAll('a')).reduce((sum, link) => sum + normalize(link.innerText).length, 0);
-                const paragraphs = clone.querySelectorAll('p').length;
-                const score = text.length + paragraphs * 80 - links * 1.5;
-                if (score > bestScore) { bestScore = score; bestText = text; }
-            }
-            const structuredText = normalize(structured.sort((a, b) => b.length - a.length)[0] || '');
-            let extraction = 'webview_main_content';
-            if (structuredText.length > bestText.length * 1.15) {
-                bestText = structuredText;
-                extraction = 'webview_structured_data';
-            }
-            if (bestText.length < 300) {
-                const description = document.querySelector('meta[name="description"],meta[property="og:description"]')?.content || '';
-                bestText = normalize(bestText + '\n\n' + description);
-            }
-            return { title: document.title || '', url: location.href, text: bestText.slice(0, 30000), extraction };
-        })()
-    """.trimIndent()
     private suspend fun httpReadFallback(url: String): WebPageResult = withContext(Dispatchers.IO) {
-        val document = httpGetDocument(url)
-        val html = document.body
-        val title = Regex("""<title[^>]*>(.*?)</title>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
-            .find(html)?.groupValues?.getOrNull(1)?.htmlToText().orEmpty()
-        val mainCandidates = Regex("""<(article|main)\b[^>]*>(.*?)</\1>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
-            .findAll(html)
-            .map { it.groupValues[2] }
-            .toList()
-        val mainHtml = mainCandidates.maxByOrNull { it.length } ?: html
-        val visibleText = htmlToPlainText(mainHtml)
-        val structuredText = extractStructuredText(html)
-        val description = extractMetaDescription(html)
-        val best = listOf(visibleText, structuredText)
-            .maxByOrNull { candidate -> contentQuality(candidate) }
-            .orEmpty()
-            .let { if (it.length < 600 && description.isNotBlank()) "$it\n\n$description".trim() else it }
-        val method = when {
-            structuredText.isNotBlank() && best.startsWith(structuredText.take(120)) -> "http_structured_data"
-            mainCandidates.isNotEmpty() -> "http_main_content"
-            else -> "http_full_html"
+        val response = httpGetDocument(url)
+        if (response.mediaType != "text/html" && response.mediaType != "application/xhtml+xml") {
+            return@withContext WebPageResult("", response.finalUrl, response.body.take(30_000), "http_text")
         }
-        WebPageResult(title, document.finalUrl, best.take(30_000), method)
+        val document = Jsoup.parse(response.body, response.finalUrl)
+        val title = document.title()
+        if (pageReadStatus(title) == "blocked_or_dynamic" ||
+            pageReadStatus(document.selectFirst("h1")?.text().orEmpty()) == "blocked_or_dynamic") {
+            return@withContext WebPageResult(title, response.finalUrl, "", "http_html", accessBlocked = true)
+        }
+        document.select("script,style,noscript,template,svg,iframe,nav,footer,aside,form,[hidden],[aria-hidden=true]").remove()
+        if (settings.nativeWebAdBlocking) document.select(WEB_AD_ELEMENTS).remove()
+        val main = document.select("article,main,[role=main],[itemprop=articleBody]")
+            .maxByOrNull { it.text().length }
+        val body = main?.takeIf { it.text().isNotBlank() } ?: document.body()
+        val text = body.wholeText().replace(Regex("[ \t]+\n"), "\n").replace(Regex("\n{3,}"), "\n\n").trim()
+        WebPageResult(title, response.finalUrl, text.take(30_000), "http_html")
     }
 
-    private fun httpGet(url: String): String = httpGetDocument(url).body
+    private suspend fun httpGetDocument(url: String): HttpDocument {
+        var target = requireNotNull(webUrl(url)) { "Invalid HTTP URL." }
+        val locale = java.util.Locale.getDefault().toLanguageTag()
+        repeat(6) {
+            settings.blockedWebHost(target.host)?.let { host ->
+                throw WebNavigationFailure("blocked_by_user", "The user blocked domain $host.")
+            }
+            val request = Request.Builder()
+                .url(target)
+                .header("User-Agent", "LyraCode")
+                .header("Accept", "text/html,application/xhtml+xml,application/xml,text/plain,application/json")
+                .header("Accept-Language", "$locale,en;q=0.7")
+                .build()
+            val response = suspendCancellableCoroutine { continuation ->
+                val call = httpClient.newCall(request)
+                continuation.invokeOnCancellation { call.cancel() }
+                call.enqueue(object : Callback {
+                    override fun onFailure(call: Call, e: IOException) {
+                        if (continuation.isActive) continuation.resumeWithException(e)
+                    }
 
-    private fun httpGetDocument(url: String): HttpDocument {
-        val userAgents = listOf(DESKTOP_USER_AGENT, MOBILE_USER_AGENT)
-        var lastFailure: Throwable? = null
-        var lastCode = 0
-        for (userAgent in userAgents) {
-            val builder = Request.Builder()
-                .url(url)
-                .header("User-Agent", userAgent)
-                .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,application/json;q=0.8,*/*;q=0.7")
-                .header("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.7")
-                .header("Cache-Control", "no-cache")
-            runCatching {
-                val parsed = Uri.parse(url)
-                if (!parsed.host.isNullOrBlank()) builder.header("Referer", "${parsed.scheme}://${parsed.host}/")
-                httpClient.newCall(builder.build()).execute().use { response ->
-                    lastCode = response.code
-                    if (!response.isSuccessful) error("HTTP ${response.code}")
-                    return HttpDocument(response.body?.string().orEmpty(), response.request.url.toString())
+                    override fun onResponse(call: Call, response: Response) {
+                        try {
+                            val document = response.use {
+                                val code = it.code
+                                val type = it.body?.contentType()?.let { mime -> "${mime.type}/${mime.subtype}" }.orEmpty()
+                                val text = if (it.isSuccessful && isTextMediaType(type)) it.peekBody(2_000_000).string() else ""
+                                HttpDocument(text, it.request.url.toString(), type, code, it.header("Location"))
+                            }
+                            if (continuation.isActive) continuation.resume(document)
+                        } catch (error: IOException) {
+                            if (continuation.isActive) continuation.resumeWithException(error)
+                        }
+                    }
+                })
+            }
+            if (response.code in REDIRECT_CODES && response.location != null) {
+                val next = target.resolve(response.location)?.let { webUrl(it.toString()) }
+                    ?: throw WebNavigationFailure("invalid_url", "Invalid HTTP redirect.")
+                if (target.isHttps && !next.isHttps) throw WebNavigationFailure("invalid_url", "HTTPS redirected to HTTP.")
+                target = next
+            } else {
+                if (response.code !in 200..299) {
+                    val status = if (response.code in webRequestDeniedCodes) "blocked_or_dynamic" else "http_error"
+                    throw WebNavigationFailure(status, "HTTP ${response.code}.")
                 }
-            }.onFailure { lastFailure = it }
-            if (lastCode !in setOf(401, 403, 406, 429, 503)) break
-        }
-        throw lastFailure ?: IllegalStateException("HTTP request failed")
-    }
-
-    private fun extractStructuredText(html: String): String {
-        val candidates = mutableListOf<String>()
-        val scriptRegex = Regex(
-            """<script\b[^>]*(?:type=["']application/ld\+json["']|id=["']__NEXT_DATA__["'])[^>]*>(.*?)</script>""",
-            setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL),
-        )
-        fun visit(value: Any?) {
-            when (value) {
-                is JSONObject -> value.keys().forEach { key ->
-                    val child = value.opt(key)
-                    if (child is String && key.lowercase() in STRUCTURED_TEXT_KEYS && child.length > 300) candidates += child
-                    else visit(child)
-                }
-                is JSONArray -> for (index in 0 until value.length()) visit(value.opt(index))
+                if (!isTextMediaType(response.mediaType)) throw WebNavigationFailure("unsupported_content", "The URL does not return text.")
+                return response
             }
         }
-        scriptRegex.findAll(html).forEach { match ->
-            val raw = match.groupValues[1].trim()
-            runCatching {
-                if (raw.startsWith("[")) visit(JSONArray(raw)) else visit(JSONObject(raw))
-            }
-        }
-        return candidates
-            .map { it.htmlToText() }
-            .maxByOrNull { contentQuality(it) }
-            .orEmpty()
+        throw WebNavigationFailure("http_error", "Too many HTTP redirects.")
     }
 
-    private fun extractMetaDescription(html: String): String {
-        val tags = Regex("""<meta\b[^>]*>""", RegexOption.IGNORE_CASE).findAll(html).map { it.value }
-        for (tag in tags) {
-            if (!Regex("""(?:name|property)=["'](?:description|og:description)["']""", RegexOption.IGNORE_CASE).containsMatchIn(tag)) continue
-            val content = Regex("""content=["'](.*?)["']""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
-                .find(tag)?.groupValues?.getOrNull(1)?.htmlToText().orEmpty()
-            if (content.isNotBlank()) return content
-        }
-        return ""
-    }
+    private fun isTextMediaType(type: String) = type.isBlank() || type.startsWith("text/") ||
+        type in setOf("application/xhtml+xml", "application/xml", "application/json", "application/rss+xml") ||
+        type.endsWith("+xml") || type.endsWith("+json")
 
-    private fun contentQuality(text: String): Int {
-        if (text.isBlank()) return 0
-        val sentences = Regex("""[。！？.!?]""").findAll(text).count()
-        val lines = text.lineSequence().count { it.trim().length >= 40 }
-        return text.length + sentences * 20 + lines * 30
-    }
-    private fun parseLinksFromHtml(html: String, limit: Int): List<WebSearchResult> {
-        val seen = mutableSetOf<String>()
-        val anchorRegex = Regex("""<a\b[^>]*href=["']([^"']+)["'][^>]*>(.*?)</a>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
-        return anchorRegex.findAll(html).mapNotNull { match ->
-            var url = match.groupValues[1].htmlToText()
-            val title = match.groupValues[2].htmlToText()
-            if (url.startsWith("/l/?")) {
-                Uri.parse("https://duckduckgo.com$url").getQueryParameter("uddg")?.let { url = it }
+    private fun parseSearchHtml(response: HttpDocument, limit: Int, engine: SearchEngine): List<WebSearchResult> =
+        Jsoup.parse(response.body, response.finalUrl).select(engine.rows).asSequence()
+            .filterNot { it.closest("[data-text-ad],.b_ad,.result--ad,#tads,#bottomads") != null }
+            .mapNotNull { row ->
+                val link = row.selectFirst(engine.links) ?: return@mapNotNull null
+                val title = (link.selectFirst("h3") ?: link).text()
+                val url = row.absUrl("data-landurl").ifBlank { link.absUrl("href") }
+                searchResult(engine, title, url, row.selectFirst(engine.snippets)?.text().orEmpty())
             }
-            Uri.parse(url).getQueryParameter("q")?.takeIf { it.startsWith("http://") || it.startsWith("https://") }?.let { url = it }
-            Uri.parse(url).getQueryParameter("url")?.takeIf { it.startsWith("http://") || it.startsWith("https://") }?.let { url = it }
-            if (url.startsWith("/url?")) {
-                Uri.parse("https://www.google.com$url").getQueryParameter("q")?.let { url = it }
-            }
-            if (url.startsWith("/link?")) {
-                Uri.parse("https://www.baidu.com$url").getQueryParameter("url")?.let { url = it }
-            }
-            if (!url.startsWith("http://") && !url.startsWith("https://")) return@mapNotNull null
-            if (isSearchEngineUrl(url)) return@mapNotNull null
-            if (isBlockedUrl(url)) return@mapNotNull null
-            if (title.length < 2 || !seen.add(url)) return@mapNotNull null
-            WebSearchResult(title = title.take(200), url = url, snippet = "")
-        }.take(limit).toList()
-    }
+            .distinctBy { it.url }.take(limit).toList()
 
-    private fun parseBingRss(xml: String, limit: Int): List<WebSearchResult> {
-        val itemRegex = Regex("""<item>(.*?)</item>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
-        return itemRegex.findAll(xml).mapNotNull { match ->
-            val item = match.groupValues[1]
-            val title = item.xmlTag("title").htmlToText()
-            val link = item.xmlTag("link").htmlToText()
-            val snippet = item.xmlTag("description").htmlToText()
-            if (title.isBlank() || !link.startsWith("http")) return@mapNotNull null
-            if (isBlockedUrl(link)) return@mapNotNull null
-            WebSearchResult(title = title.take(200), url = link, snippet = snippet.take(500))
-        }.take(limit).toList()
-    }
+    private fun parseBingRss(xml: String, limit: Int, engine: SearchEngine): List<WebSearchResult> =
+        Jsoup.parse(xml, "", org.jsoup.parser.Parser.xmlParser()).select("item").asSequence()
+            .mapNotNull { item ->
+                fun text(tag: String) = item.children().firstOrNull { it.tagName() == tag }?.text().orEmpty()
+                searchResult(engine, text("title"), text("link"), Jsoup.parse(text("description")).text())
+            }.distinctBy { it.url }.take(limit).toList()
 
     private fun isBlockedUrl(url: String): Boolean = blockedHostFor(url) != null
 
-    private fun blockedHostFor(url: String): String? {
-        val host = runCatching { Uri.parse(url).host.orEmpty() }.getOrDefault("")
-            .lowercase()
-            .trim('.')
-        if (host.isBlank()) return null
-        return settings.webSearchBlockedHosts().firstOrNull { blocked ->
-            if (blocked.startsWith("*.")) {
-                val suffix = blocked.removePrefix("*.").trim('.')
-                suffix.isNotBlank() && host != suffix && host.endsWith(".$suffix")
-            } else {
-                host == blocked
-            }
+    private fun blockedHostFor(url: String): String? = webUrl(url)?.let { settings.blockedWebHost(it.host) }
+
+    private fun isSearchEngineUrl(url: String): Boolean {
+        val parsed = webUrl(url) ?: return true
+        return when (parsed.host) {
+            "www.google.com", "google.com" -> parsed.encodedPath in setOf("/search", "/url", "/aclk", "/sorry/index")
+            "www.bing.com", "cn.bing.com" -> parsed.encodedPath in setOf("/search", "/ck/a", "/aclick")
+            "html.duckduckgo.com", "duckduckgo.com", "www.duckduckgo.com" -> parsed.encodedPath in setOf("/", "/html/", "/l/")
+            "www.baidu.com", "m.baidu.com" -> parsed.encodedPath in setOf("/s", "/link", "/baidu.php")
+            else -> false
         }
     }
 
-    private fun isSearchEngineUrl(url: String): Boolean {
-        val parsed = runCatching { Uri.parse(url) }.getOrNull() ?: return false
-        val host = parsed.host.orEmpty()
-        val path = parsed.path.orEmpty()
-        return (host.contains("google.") && path.startsWith("/search")) ||
-            (host.contains("bing.com") && path.startsWith("/search")) ||
-            (host.contains("baidu.com") && path == "/s")
+    private fun searchResult(engine: SearchEngine, title: String, rawUrl: String, snippet: String): WebSearchResult? {
+        val parsed = webUrl(rawUrl) ?: return null
+        val destination = when {
+            parsed.host.endsWith(".duckduckgo.com") || parsed.host == "duckduckgo.com" -> parsed.queryParameter("uddg")
+            parsed.host == "www.google.com" && parsed.encodedPath == "/url" ->
+                parsed.queryParameter("q") ?: parsed.queryParameter("url")
+            parsed.host in setOf("www.bing.com", "cn.bing.com") && parsed.encodedPath == "/ck/a" ->
+                parsed.queryParameter("u")?.takeIf { it.startsWith("a1") }?.let {
+                    runCatching { String(Base64.decode(it.removePrefix("a1"), Base64.URL_SAFE), Charsets.UTF_8) }.getOrNull()
+                }
+            else -> null
+        } ?: parsed.toString()
+        val url = canonicalSearchUrl(destination)
+        if (url.isEmpty() || isSearchEngineUrl(url) || isBlockedUrl(url) || title.isBlank()) return null
+        return WebSearchResult(title.take(200), url, snippet.take(500), engine.name)
     }
 
-    private fun parseSearchResults(raw: String): List<WebSearchResult> {
-        val array = runCatching { JSONArray(raw) }.getOrElse { JSONArray() }
+    private fun parseSearchResults(raw: String, engine: SearchEngine): List<WebSearchResult> {
+        val array = JSONArray(raw)
         return buildList {
             for (index in 0 until array.length()) {
                 val item = array.optJSONObject(index) ?: continue
-                add(
-                    WebSearchResult(
-                        title = item.optString("title"),
-                        url = item.optString("url"),
-                        snippet = item.optString("snippet"),
-                    ),
-                )
+                searchResult(engine, item.optString("title"), item.optString("url"), item.optString("snippet"))?.let(::add)
             }
-        }
+        }.distinctBy { it.url }
     }
 
     private fun parsePage(raw: String): WebPageResult {
-        val root = runCatching { JSONObject(raw) }.getOrElse { JSONObject() }
-        return WebPageResult(
-            title = root.optString("title"),
-            url = root.optString("url"),
-            text = root.optString("text"),
-            extraction = root.optString("extraction", "webview"),
-        )
-    }
-
-    private fun htmlToPlainText(html: String): String {
-        return html
-            .replace(Regex("""<script\b[^>]*>.*?</script>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)), " ")
-            .replace(Regex("""<style\b[^>]*>.*?</style>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)), " ")
-            .replace(Regex("""<br\s*/?>|</p>|</div>|</li>|</h[1-6]>""", RegexOption.IGNORE_CASE), "\n")
-            .replace(Regex("""<[^>]+>"""), " ")
-            .htmlToText()
-            .replace(Regex("[ \t]{2,}"), " ")
-            .replace(Regex("\n{3,}"), "\n\n")
-            .trim()
-    }
-
-    private fun String.htmlToText(): String {
-        return replace(Regex("<[^>]+>"), " ")
-            .replace("&nbsp;", " ")
-            .replace("&amp;", "&")
-            .replace("&lt;", "<")
-            .replace("&gt;", ">")
-            .replace("&quot;", "\"")
-            .replace("&#39;", "'")
-            .replace(Regex("\\s+"), " ")
-            .trim()
-    }
-
-    private fun String.xmlTag(name: String): String {
-        return Regex("""<$name[^>]*>(.*?)</$name>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
-            .find(this)
-            ?.groupValues
-            ?.getOrNull(1)
-            .orEmpty()
-            .removePrefix("<![CDATA[")
-            .removeSuffix("]]>")
+        val page = JSONObject(raw)
+        return WebPageResult(page.optString("title"), page.optString("url"), page.optString("text"),
+            page.optString("extraction", "webview"), page.optBoolean("blocked"))
     }
 
     companion object {
         private const val TAG = "LyraWebAgent"
+        private val nativeHttpClient = OkHttpClient.Builder()
+            .connectTimeout(6, TimeUnit.SECONDS)
+            .readTimeout(8, TimeUnit.SECONDS)
+            .callTimeout(8, TimeUnit.SECONDS)
+            .followRedirects(false)
+            .retryOnConnectionFailure(false)
+            .build()
         private const val MIN_RELEVANCE_SCORE = 20
         private const val MAX_RESULTS_PER_HOST = 2
-        private const val DESKTOP_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36"
-        private const val MOBILE_USER_AGENT = "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Mobile Safari/537.36"
-        private val STRUCTURED_TEXT_KEYS = setOf("articlebody", "text", "content", "body", "description")
+        private val REDIRECT_CODES = setOf(301, 302, 303, 307, 308)
+        private val STOP_STATUSES = setOf("blocked_by_user", "blocked_or_dynamic", "login_required")
+        private val ACCESS_GATE = Regex(
+            """^(?:403(?: forbidden)?|access denied|forbidden|just a moment[.… ]*|verify (?:that )?you are human|checking your browser|请完成安全验证|請完成安全驗證|人机验证|登入後查看|登录后查看)[.!。]?$""",
+            RegexOption.IGNORE_CASE,
+        )
         private val SEARCH_STOP_WORDS = setOf(
             "the", "a", "an", "and", "or", "of", "to", "for", "in", "on", "with", "is", "are", "how", "what",
             "的", "了", "和", "与", "或", "在", "是", "有", "如何", "什么", "相关", "关于", "最新", "内容", "问题", "需要",
@@ -701,9 +538,16 @@ class WebViewWebAgent internal constructor(
 private data class HttpDocument(
     val body: String,
     val finalUrl: String,
+    val mediaType: String,
+    val code: Int,
+    val location: String?,
 )
-
 private data class SearchEngine(
     val name: String,
     val url: String,
+    val rows: String,
+    val links: String,
+    val snippets: String,
 )
+
+private data class EngineResults(val engine: SearchEngine, val rows: List<WebSearchResult>, val canRender: Boolean)

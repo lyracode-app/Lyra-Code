@@ -2,6 +2,7 @@ package com.yukisoffd.lyracode
 
 import com.yukisoffd.lyracode.ai.ToolApprovalDecision
 import com.yukisoffd.lyracode.ai.ToolApprovalRequest
+import com.yukisoffd.lyracode.ai.BROWSER_PAGE_TOOL
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -68,11 +69,13 @@ internal class ToolApprovalSlot(
     private fun autoApproves(request: ToolApprovalRequest): Boolean =
         canRemember(request.toolName) && request.conversationId in autoApprovedConversations
 
-    /** `send_email` always asks, so a conversation-wide approval never covers it. */
-    private fun canRemember(toolName: String): Boolean = toolName != "send_email"
+    private fun canRemember(toolName: String): Boolean = canRememberToolApproval(toolName)
 
     private fun show(pending: PendingToolApproval?) {
         current = pending
         onPendingChanged(pending)
     }
 }
+
+internal fun canRememberToolApproval(toolName: String): Boolean =
+    toolName != "send_email" && toolName != BROWSER_PAGE_TOOL

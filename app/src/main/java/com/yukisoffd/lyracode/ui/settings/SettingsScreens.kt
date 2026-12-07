@@ -174,7 +174,7 @@ internal fun SettingsScreen(
         "chatgpt_sign_in" -> if (chatGptSignInFromDetail) "chatgpt_account" else "chatgpt_accounts"
         "mcp_tools" -> "mcp"
         "mcp_tool_detail" -> "mcp_tools"
-        "web_search_blacklist", "deepseek_search", "deepseek_fetch" -> "web_search"
+        "web_search_blacklist", "deepseek_search", "deepseek_fetch", "native_web" -> "web_search"
         "github_acceleration" -> if (externalGitHubAccelerationUrl != null) gitHubAccelerationReturnDetail else gitHubAccelerationReturnDetail ?: "update_management"
         "update_channels", "update_manifest", "update_prompts" -> "update_management"
         "update_management" -> "about"
@@ -458,7 +458,9 @@ internal fun SettingsScreen(
                         onOpenBlacklist = { openDetail("web_search_blacklist") },
                         onOpenDeepSeekSearch = { openDetail("deepseek_search") },
                         onOpenDeepSeekFetch = { openDetail("deepseek_fetch") },
+                        onOpenNativeBrowser = { openDetail("native_web") },
                     )
+                    "native_web" -> NativeWebSettings(settings)
                     "web_search_blacklist" -> WebSearchBlacklistSettings(
                         settings = settings,
                         externalRevision = controller.settingsRevision.intValue,
@@ -756,6 +758,7 @@ internal fun settingsDetailTitle(context: Context, detail: String): String = whe
     "sub_agents" -> context.getString(R.string.detail_sub_agents)
     "web_search" -> context.getString(R.string.detail_web_search)
     "web_search_blacklist" -> context.getString(R.string.title_domain_blacklist)
+    "native_web" -> context.getString(R.string.native_web_settings)
     "deepseek_search" -> context.getString(R.string.deepseek_search_title)
     "deepseek_fetch" -> context.getString(R.string.deepseek_fetch_title)
     "workspace" -> context.getString(R.string.detail_workspace)
