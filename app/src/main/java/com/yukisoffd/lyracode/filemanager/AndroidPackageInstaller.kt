@@ -9,6 +9,7 @@ import android.os.Build
 import android.os.Environment
 import android.provider.Settings
 import android.net.Uri
+import android.util.Log
 import android.widget.Toast
 import com.yukisoffd.lyracode.R
 import com.yukisoffd.lyracode.data.AppSettings
@@ -38,30 +39,25 @@ internal fun isAndroidPackageFile(file: File): Boolean =
     !file.isDirectory && file.extension.lowercase() in androidPackageExtensions
 
 internal class AndroidPackageInstaller(
-    context: Context,
     private val settings: AppSettings,
     private val systemExecutor: SystemCommandExecutor,
-    private val termuxExecutor: TermuxExecutor,
+    private val termuxExecutor: TermuxExecutor? = null,
 ) {
-    private val appContext = context.applicationContext
-
-    suspend fun install(file: File): AndroidInstallAttempt = withContext(Dispatchers.IO) {
+    suspend fun install(file: File, expectedPackageName: String? = null): AndroidInstallAttempt = withContext(Dispatchers.IO) {
         val diagnostics = mutableListOf<String>()
         val prepared = preparePackages(file).getOrElse { error ->
             diagnostics += "Bundle preparation: ${error.message.orEmpty()}"
             PreparedPackages(listOf(file), cleanupDirectory = null)
         }
         try {
-            val command = buildPackageManagerInstallCommand(prepared.files)
+            val packageName = expectedPackageName?.takeIf { Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q }
+            val command = buildPackageManagerInstallCommand(prepared.files, packageName)
             if (settings.requestRootAccess) {
-                val probe = systemExecutor.probeRoot()
-                if (probe.ok && probe.stdout.trim().lineSequence().lastOrNull() == "0") {
-                    val result = systemExecutor.executeRoot(command, INSTALL_TIMEOUT_SECONDS, allowShellFallback = false)
-                    if (result.isSuccessfulPackageInstall()) {
-                        return@withContext AndroidInstallAttempt(AndroidInstallMode.ROOT, diagnostics)
-                    }
-                    diagnostics += result.diagnostic("Root")
+                val result = systemExecutor.executeRoot(command, INSTALL_TIMEOUT_SECONDS, allowShellFallback = false)
+                if (result.isSuccessfulPackageInstall()) {
+                    return@withContext AndroidInstallAttempt(AndroidInstallMode.ROOT, diagnostics)
                 }
+                diagnostics += result.diagnostic("Root")
             }
 
             if (settings.requestShellAccess && systemExecutor.hasShellPermission()) {
@@ -72,7 +68,7 @@ internal class AndroidPackageInstaller(
                 diagnostics += result.diagnostic("Shell")
             }
 
-            if (termuxExecutor.isTermuxInstalled() && termuxExecutor.hasRunCommandPermission()) {
+            if (termuxExecutor != null && termuxExecutor.isTermuxInstalled() && termuxExecutor.hasRunCommandPermission()) {
                 val adbCommand = buildAdbInstallCommand(prepared.files)
                 val result = termuxExecutor.execute(
                     adbCommand,
@@ -156,17 +152,19 @@ internal fun launchSystemPackageInstaller(context: Context, source: File) {
     }
 
     val stagingRoot = File(context.cacheDir, "system-package-installer/${UUID.randomUUID()}")
-    val packageFiles = if (source.extension.equals("apk", ignoreCase = true)) {
-        listOf(source)
-    } else {
-        extractPackageArchive(source, stagingRoot)
-    }
+    val installer = context.packageManager.packageInstaller
+    var uncommittedSessionId: Int? = null
     try {
-        val installer = context.packageManager.packageInstaller
+        val packageFiles = if (source.extension.equals("apk", ignoreCase = true)) {
+            listOf(source)
+        } else {
+            extractPackageArchive(source, stagingRoot)
+        }
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
             setSize(packageFiles.sumOf(File::length))
         }
         val sessionId = installer.createSession(params)
+        uncommittedSessionId = sessionId
         installer.openSession(sessionId).use { session ->
             packageFiles.forEachIndexed { index, file ->
                 file.inputStream().buffered().use { input ->
@@ -185,8 +183,13 @@ internal fun launchSystemPackageInstaller(context: Context, source: File) {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE,
             )
             session.commit(pendingIntent.intentSender)
+            uncommittedSessionId = null
         }
     } finally {
+        uncommittedSessionId?.let { sessionId ->
+            runCatching { installer.abandonSession(sessionId) }
+                .onFailure { Log.w("AndroidPackageInstaller", "Could not abandon session $sessionId", it) }
+        }
         stagingRoot.deleteRecursively()
     }
 }
@@ -205,6 +208,8 @@ class AndroidPackageInstallReceiver : BroadcastReceiver() {
             }
             PackageInstaller.STATUS_SUCCESS ->
                 Toast.makeText(context, R.string.apk_install_system_success, Toast.LENGTH_LONG).show()
+            PackageInstaller.STATUS_FAILURE_ABORTED ->
+                Log.i("AndroidPackageInstaller", "System install aborted: ${intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)}")
             else -> {
                 val message = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)
                     .orEmpty()
@@ -219,10 +224,38 @@ class AndroidPackageInstallReceiver : BroadcastReceiver() {
     }
 }
 
-internal fun buildPackageManagerInstallCommand(files: List<File>): String {
+internal fun buildPackageManagerInstallCommand(files: List<File>, expectedPackageName: String? = null): String {
     require(files.isNotEmpty()) { "At least one APK is required" }
-    val action = if (files.size == 1) "install" else "install-multiple"
-    return "pm $action -r ${files.joinToString(" ") { shellQuotePackagePath(it.absolutePath) }}"
+    val packageOption = expectedPackageName?.let { " --pkg ${shellQuotePackagePath(it)}" }.orEmpty()
+    // A pipe lets the privileged shell read shared storage without asking system_server to open the path.
+    return buildString {
+        appendLine("set -o pipefail")
+        if (files.size > 1) {
+            appendLine("""
+                creation=${'$'}(pm install-create -r$packageOption) || { printf '%s\n' "${'$'}creation" >&2; exit 1; }
+                session_id=${'$'}{creation##*[}
+                session_id=${'$'}{session_id%]}
+                case "${'$'}session_id" in
+                    ''|*[!0-9]*) printf '%s\n' "${'$'}creation" >&2; exit 1 ;;
+                esac
+                trap 'pm install-abandon "${'$'}session_id" >/dev/null 2>&1' EXIT
+            """.trimIndent())
+        }
+        files.forEachIndexed { index, file ->
+            val path = shellQuotePackagePath(file.absolutePath)
+            appendLine("size=\$(stat -c %s -- $path) || exit 1")
+            val install = if (files.size == 1) {
+                "pm install -r$packageOption -S \"\$size\""
+            } else {
+                "pm install-write -S \"\$size\" \"\$session_id\" $index.apk -"
+            }
+            appendLine("cat -- $path | $install || exit 1")
+        }
+        if (files.size > 1) {
+            appendLine("pm install-commit \"\$session_id\" || exit 1")
+            appendLine("trap - EXIT")
+        }
+    }
 }
 
 internal fun buildAdbInstallCommand(files: List<File>): String {

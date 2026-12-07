@@ -12,6 +12,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.platform.LocalContext
+import com.lyracode.plugin.api.LyraPluginManifest
 import com.yukisoffd.lyracode.R
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
@@ -25,7 +26,7 @@ import org.json.JSONObject
 import java.io.File
 import java.security.MessageDigest
 
-internal const val LYRA_PLUGIN_API = 3
+internal const val LYRA_PLUGIN_API = LyraPluginManifest.API_VERSION
 internal const val PLUGIN_IPC_CHARS = 192_000
 
 internal data class PluginTool(val key: String, val function: JSONObject) {
@@ -52,13 +53,14 @@ internal data class PluginExtension(
             throw PluginFailure(R.string.plugins_api_not_supported, "$version", "$LYRA_PLUGIN_API")
         }
         if (minimum != LYRA_PLUGIN_API) throw PluginFailure(R.string.plugins_api_invalid_minimum, "$LYRA_PLUGIN_API")
+        manifest.requireCompatibleLyraVersion()
     }
 
     private val namespace = MessageDigest.getInstance("SHA-256").digest(id.toByteArray())
         .take(8).joinToString("") { "%02x".format(it) }
     private fun publicName(key: String) = "plugin_${namespace}_$key"
 
-    val priority = manifest.optInt("priority").also { require(it in -100..100) }
+    val priority = manifest.optInt(LyraPluginManifest.PRIORITY).also { require(it in -100..100) }
     val dependencies = manifest.optJSONArray("dependencies")?.let { items ->
         List(items.length()) { index ->
             val item = items.getJSONObject(index)

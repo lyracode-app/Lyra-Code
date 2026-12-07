@@ -131,7 +131,7 @@ android {
         applicationId = "com.yukisoffd.lyracode"
         minSdk = 26
         targetSdk = 37
-        versionCode = 95
+        versionCode = 96
         versionName = "4.4.0"
 
         if (!enableAbiSplits) {
@@ -171,7 +171,7 @@ android {
         }
         create("beta") {
             applicationIdSuffix = ".beta"
-            versionNameSuffix = "-beta.1"
+            versionNameSuffix = "-beta.2"
             signingConfig = signingConfigs.getByName("debug")
             matchingFallbacks += listOf("debug")
         }
@@ -280,6 +280,8 @@ dependencies {
     implementation(project(":lyra_x11"))
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.browser)
+    implementation(libs.androidx.webkit)
+    implementation(libs.jsoup)
     implementation(libs.androidx.activity.compose)
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.ui)

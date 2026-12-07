@@ -8,37 +8,41 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.Extension
-import androidx.compose.material.icons.filled.FileOpen
-import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.Modifier
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.combo.core.model.PluginInfo
 import com.yukisoffd.lyracode.BuildConfig
-import com.yukisoffd.lyracode.LyraCodeTheme
 import com.yukisoffd.lyracode.KimiCardBox
-import com.yukisoffd.lyracode.KimiMenuRow
-import com.yukisoffd.lyracode.KimiSectionLabel
+import com.yukisoffd.lyracode.LyraCodeTheme
 import com.yukisoffd.lyracode.R
 import com.yukisoffd.lyracode.data.AppSettings
 import com.yukisoffd.lyracode.resolveDarkMode
 
 class PluginManagerActivity : LocalizedPluginActivity() {
+    override val usesPredictiveBackPreference = true
     private val model by viewModels<PluginManagerViewModel>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -49,7 +53,7 @@ class PluginManagerActivity : LocalizedPluginActivity() {
             LyraCodeTheme(dark, settings.dynamicColorEnabled, settings.effectiveFontScale(LocalDensity.current.fontScale),
                 settings, 0, 0) {
                 WithDefaultPluginContent {
-                    PluginManagerScreen(model, ::finish)
+                    PluginManagerScreen(model, this@PluginManagerActivity)
                 }
             }
         }
@@ -67,115 +71,255 @@ class PluginManagerActivity : LocalizedPluginActivity() {
         private const val ACTION_MANAGE_PLUGINS = "com.yukisoffd.lyracode.action.MANAGE_PLUGINS"
 
         internal fun managementIntent(context: Context) =
-            Intent(context, PluginManagerActivity::class.java).setAction(ACTION_MANAGE_PLUGINS).withPluginLanguage(context)
+            Intent(context, PluginManagerActivity::class.java).setAction(ACTION_MANAGE_PLUGINS).withPluginPagePreferences(context)
     }
 }
 
+private enum class PluginTab(val label: Int) {
+    Installed(R.string.plugins_installed),
+    Catalog(R.string.plugins_catalog),
+}
+
+private val pluginApkMimeTypes = arrayOf("application/vnd.android.package-archive", "application/octet-stream")
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun PluginManagerScreen(model: PluginManagerViewModel, finish: () -> Unit) {
+private fun PluginManagerScreen(model: PluginManagerViewModel, activity: PluginManagerActivity) {
     val context = LocalContext.current
+    var pendingUpdate by rememberSaveable { mutableStateOf<String?>(null) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        uri?.let(model::install)
+        val updateId = pendingUpdate
+        pendingUpdate = null
+        uri?.let { model.install(it, updateId = updateId) }
     }
     val debugPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri?.let { model.install(it, debugReload = true) }
     }
-    var removing by remember { mutableStateOf<PluginInfo?>(null) }
-    val opened = model.opened
-    val extensions = LocalPluginExtensions.current.associateBy { it.id }
-    BackHandler(enabled = opened != null, onBack = model::closePlugin)
-    Scaffold(topBar = {
-        TopAppBar(
-            expandedHeight = 56.dp,
-            colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background,
-                navigationIconContentColor = MaterialTheme.colorScheme.primary),
-            title = { Text(opened?.first?.name ?: stringResource(R.string.plugins_title)) },
-            navigationIcon = {
-                IconButton(onClick = if (opened == null) finish else model::closePlugin) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.cd_back))
-                }
-            },
-        )
-    }) { insets ->
+    var tab by rememberSaveable { mutableStateOf(PluginTab.Installed) }
+    var showMenu by remember { mutableStateOf(false) }
+    var showSources by rememberSaveable { mutableStateOf(false) }
+    var installedId by rememberSaveable { mutableStateOf<String?>(null) }
+    var catalogKey by rememberSaveable { mutableStateOf<String?>(null) }
+    var query by rememberSaveable { mutableStateOf("") }
+    val pluginPage = model.opened
+    BackHandler(enabled = pluginPage != null, onBack = model::closePlugin)
+    LaunchedEffect(tab, model.busy) {
+        if (tab == PluginTab.Catalog) model.ensureSources()
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                expandedHeight = 56.dp,
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background,
+                    navigationIconContentColor = MaterialTheme.colorScheme.primary,
+                ),
+                title = { Text(pluginPage?.first?.name ?: stringResource(R.string.plugins_title)) },
+                navigationIcon = {
+                    IconButton(onClick = if (pluginPage == null) activity::finish else model::closePlugin) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.cd_back))
+                    }
+                },
+                actions = {
+                    if (pluginPage == null) {
+                        if (tab == PluginTab.Catalog && model.sources.isNotEmpty()) {
+                            IconButton(onClick = model::refreshSources, enabled = !model.busy && !model.loadingSources) {
+                                Icon(Icons.Default.Refresh, stringResource(R.string.plugins_refresh_sources))
+                            }
+                        }
+                        Box {
+                            IconButton(onClick = { showMenu = true }) {
+                                Icon(Icons.Default.MoreVert, stringResource(R.string.plugins_more))
+                            }
+                            DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
+                                DropdownMenuItem(text = { Text(stringResource(R.string.plugins_import)) }, enabled = !model.busy, onClick = {
+                                    showMenu = false
+                                    pendingUpdate = null
+                                    picker.launch(pluginApkMimeTypes)
+                                })
+                                DropdownMenuItem(text = { Text(stringResource(R.string.plugins_set_sources)) }, enabled = !model.busy, onClick = {
+                                    showMenu = false
+                                    showSources = true
+                                })
+                                DropdownMenuItem(text = { Text(stringResource(R.string.plugins_check_updates)) }, enabled = !model.busy, onClick = {
+                                    showMenu = false
+                                    if (model.sources.isEmpty()) showSources = true else {
+                                        tab = PluginTab.Installed
+                                        model.checkUpdates(context)
+                                    }
+                                })
+                                DropdownMenuItem(text = { Text(stringResource(R.string.plugins_update_all)) }, enabled = !model.busy, onClick = {
+                                    showMenu = false
+                                    if (model.sources.isEmpty()) showSources = true else {
+                                        tab = PluginTab.Installed
+                                        model.updateAll(context)
+                                    }
+                                })
+                                if (BuildConfig.DEBUG && model.plugins.isNotEmpty()) {
+                                    DropdownMenuItem(text = { Text(stringResource(R.string.plugins_debug_reload)) }, enabled = !model.busy, onClick = {
+                                        showMenu = false
+                                        debugPicker.launch(pluginApkMimeTypes)
+                                    })
+                                }
+                            }
+                        }
+                    }
+                },
+            )
+        },
+    ) { insets ->
         Box(Modifier.fillMaxSize().padding(insets)) {
-            if (opened != null) {
-                val activity = LocalContext.current
-                val pluginContext = remember(activity, opened) { pluginPageContext(activity) }
+            if (pluginPage != null) {
+                val pluginContext = remember(context, pluginPage) { pluginPageContext(context) }
                 Column {
                     model.error?.let { Text(stringResource(R.string.plugins_failed, context.pluginError(it)), color = MaterialTheme.colorScheme.error) }
-                    CompositionLocalProvider(LocalContext provides pluginContext) { opened.second.Content() }
+                    CompositionLocalProvider(LocalContext provides pluginContext) { pluginPage.second.Content() }
                 }
             } else {
-                LazyColumn(contentPadding = PaddingValues(horizontal = 18.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    item {
-                        KimiCardBox {
-                            KimiMenuRow(Icons.Default.FileOpen, stringResource(R.string.plugins_import), enabled = !model.busy) {
-                                picker.launch(arrayOf("application/vnd.android.package-archive", "application/octet-stream"))
-                            }
-                            if (BuildConfig.DEBUG && model.plugins.isNotEmpty()) {
-                                KimiMenuRow(Icons.Default.FileOpen, stringResource(R.string.plugins_debug_reload), enabled = !model.busy) {
-                                    debugPicker.launch(arrayOf("application/vnd.android.package-archive", "application/octet-stream"))
-                                }
-                            }
-                            Text(stringResource(R.string.plugins_trust), color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                style = MaterialTheme.typography.bodySmall)
+                Column {
+                    PrimaryTabRow(selectedTabIndex = tab.ordinal, containerColor = MaterialTheme.colorScheme.background) {
+                        for (page in PluginTab.entries) {
+                            Tab(selected = page == tab, onClick = { tab = page }, text = {
+                                Text(stringResource(page.label), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            })
                         }
                     }
-                    if (model.busy) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
-                    model.error?.let { detail -> item {
-                        Text(stringResource(R.string.plugins_failed, context.pluginError(detail)), color = MaterialTheme.colorScheme.error)
-                    } }
-                    item { KimiSectionLabel(stringResource(R.string.plugins_installed)) }
-                    if (!model.busy && model.plugins.isEmpty()) item {
-                        KimiCardBox { Text(stringResource(R.string.plugins_empty), style = MaterialTheme.typography.bodyMedium) }
+                    if (model.busy || (tab == PluginTab.Catalog && model.loadingSources)) {
+                        LinearProgressIndicator(Modifier.fillMaxWidth())
                     }
-                    items(model.plugins, key = { it.id }) { plugin ->
-                        val extension = extensions[plugin.id]
-                        KimiCardBox {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Column(Modifier.weight(1f)) {
-                                    Text(plugin.name, style = MaterialTheme.typography.titleMedium)
-                                    Text("${plugin.id} · ${plugin.versionName}", style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
-                                Switch(checked = plugin.enabled, enabled = !model.busy,
-                                    onCheckedChange = { model.setEnabled(plugin, it) },
-                                    modifier = Modifier.semantics { contentDescription = plugin.name })
-                                IconButton(enabled = !model.busy, onClick = { model.showDiagnostics(context, plugin) }) {
-                                    Icon(Icons.Default.Info, stringResource(R.string.plugins_diagnostics))
-                                }
-                                IconButton(enabled = !model.busy, onClick = { removing = plugin }) {
-                                    Icon(Icons.Default.DeleteOutline, stringResource(R.string.plugins_remove))
-                                }
-                            }
-                            val capabilities = listOfNotNull(
-                                if (extension?.theme != null) stringResource(R.string.plugins_app_theme) else null,
-                                if (extension != null && extension.tools.isNotEmpty()) stringResource(R.string.plugins_tool_count, extension.tools.size) else null,
-                            )
-                            if (capabilities.isNotEmpty()) Text(capabilities.joinToString(" · "),
-                                style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-                            KimiMenuRow(Icons.Default.Extension, stringResource(R.string.plugins_open), plugin.description,
-                                enabled = !model.busy && plugin.enabled) { model.open(plugin) }
-                        }
+                    key(tab) {
+                        PluginManagerList(
+                            model, tab, query, { query = it }, { showSources = true },
+                            { installedId = it }, { catalogKey = it },
+                        )
                     }
                 }
             }
         }
     }
+
+    model.plugins.firstOrNull { it.id == installedId }?.let { plugin ->
+        InstalledPluginDialog(model, plugin, onDismiss = { installedId = null }) {
+            pendingUpdate = plugin.id
+            installedId = null
+            picker.launch(pluginApkMimeTypes)
+        }
+    }
+    model.catalog.firstOrNull { it.key == catalogKey }?.let { plugin ->
+        CatalogPluginDialog(model, plugin, onDismiss = { catalogKey = null })
+    }
+    if (showSources) {
+        PluginSourcesDialog(model.sources, { showSources = false }) {
+            showSources = false
+            model.saveSources(it)
+        }
+    }
     model.diagnostics?.let { detail ->
-        AlertDialog(onDismissRequest = model::closeDiagnostics,
+        AlertDialog(
+            onDismissRequest = model::closeDiagnostics,
             title = { Text(stringResource(R.string.plugins_diagnostics)) },
-            text = { Text(detail) },
-            confirmButton = { TextButton(onClick = model::closeDiagnostics) { Text(stringResource(android.R.string.ok)) } },
+            text = { Text(detail, Modifier.verticalScroll(rememberScrollState())) },
+            confirmButton = { TextButton(onClick = model::closeDiagnostics) { Text(stringResource(R.string.action_close)) } },
         )
     }
-    removing?.let { plugin ->
-        AlertDialog(onDismissRequest = { removing = null },
-            title = { Text(stringResource(R.string.plugins_remove_confirm, plugin.name)) },
-            confirmButton = { TextButton(onClick = { removing = null; model.remove(plugin) }) {
-                Text(stringResource(R.string.plugins_remove))
-            } },
-            dismissButton = { TextButton(onClick = { removing = null }) { Text(stringResource(R.string.action_cancel)) } })
+}
+
+@Composable
+private fun PluginManagerList(
+    model: PluginManagerViewModel,
+    tab: PluginTab,
+    query: String,
+    onSearch: (String) -> Unit,
+    onSources: () -> Unit,
+    onInstalled: (String) -> Unit,
+    onCatalog: (String) -> Unit,
+) {
+    val context = LocalContext.current
+    val state = rememberLazyListState()
+    LaunchedEffect(model.error, model.messages, query) {
+        if (state.firstVisibleItemIndex > 0) state.scrollToItem(0)
     }
+    LazyColumn(
+        state = state,
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        model.error?.let { error ->
+            item { Text(stringResource(R.string.plugins_failed, context.pluginError(error)), color = MaterialTheme.colorScheme.error) }
+        }
+        when (tab) {
+            PluginTab.Installed -> {
+                items(model.messages) { Text(it, style = MaterialTheme.typography.bodyMedium) }
+                if (!model.busy && model.plugins.isEmpty()) item { PluginEmptyMessage(R.string.plugins_empty) }
+                val updatedPackages = model.updates.mapTo(HashSet()) { it.metadata.packageName }
+                items(model.plugins, key = { it.id }) { plugin ->
+                    KimiCardBox(Modifier.clickable { onInstalled(plugin.id) }) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                plugin.name, Modifier.weight(1f).padding(end = 12.dp),
+                                style = MaterialTheme.typography.titleMedium,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (plugin.id in updatedPackages) {
+                                Badge(
+                                    modifier = Modifier.align(Alignment.Top).padding(end = 8.dp),
+                                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                ) {
+                                    Text(stringResource(R.string.plugins_update_badge), style = MaterialTheme.typography.labelSmall)
+                                }
+                            }
+                            val switchLabel = stringResource(R.string.plugins_enabled_switch, plugin.name)
+                            Switch(
+                                checked = plugin.enabled, enabled = !model.busy,
+                                onCheckedChange = { model.setEnabled(plugin, it) },
+                                modifier = Modifier.semantics { contentDescription = switchLabel },
+                            )
+                        }
+                    }
+                }
+            }
+            PluginTab.Catalog -> {
+                if (model.sources.isEmpty()) item {
+                    KimiCardBox {
+                        Text(stringResource(R.string.plugins_no_sources))
+                        TextButton(onClick = onSources) { Text(stringResource(R.string.plugins_set_sources)) }
+                    }
+                } else {
+                    item {
+                        OutlinedTextField(
+                            value = query, onValueChange = onSearch, singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text(stringResource(R.string.plugins_search)) },
+                            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                            trailingIcon = if (query.isEmpty()) null else ({
+                                IconButton(onClick = { onSearch("") }) {
+                                    Icon(Icons.Default.Close, stringResource(R.string.plugins_clear_search))
+                                }
+                            }),
+                        )
+                    }
+                    val problems = model.sourceResults.orEmpty().mapNotNull { it.problem(context) }
+                    items(problems) { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error) }
+                    val plugins = model.catalog.filter { it.matches(query.trim()) }.sortedBy { it.metadata.name.lowercase() }
+                    if (plugins.isEmpty() && model.sourceResults != null && !model.loadingSources && !model.busy &&
+                        model.sourceResults.orEmpty().any { it.error == null }
+                    ) item {
+                        PluginEmptyMessage(if (query.isNotBlank()) R.string.plugins_search_empty else R.string.plugins_catalog_empty)
+                    }
+                    items(plugins, key = { it.key }) { plugin ->
+                        CatalogPluginCard(plugin, model.plugins.firstOrNull { it.id == plugin.metadata.packageName }) { onCatalog(plugin.key) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PluginEmptyMessage(message: Int) {
+    KimiCardBox { Text(stringResource(message), style = MaterialTheme.typography.bodyMedium) }
 }

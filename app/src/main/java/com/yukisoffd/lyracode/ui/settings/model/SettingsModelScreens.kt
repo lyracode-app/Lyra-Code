@@ -10,8 +10,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -73,7 +71,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.layout.ContentScale
@@ -629,7 +626,6 @@ internal fun mediaGenerationDescriptionRes(kind: MediaGenerationKind): Int = whe
 internal fun ModelServiceSettings(
     settings: AppSettings,
     controller: ChatController,
-    predictiveBackEnabled: Boolean = false,
     externalBackRequest: Int = 0,
     onBack: () -> Unit = {},
     onNestedPageChanged: (Boolean, String) -> Unit = { _, _ -> },
@@ -642,7 +638,6 @@ internal fun ModelServiceSettings(
     var query by rememberSaveable { mutableStateOf("") }
     var showReachabilityPage by rememberSaveable { mutableStateOf(false) }
     var showRequestCustomization by rememberSaveable { mutableStateOf(false) }
-    var skipNextModelTransition by remember { mutableStateOf(false) }
     val serviceListScrollState = rememberScrollState()
     val providerPickerScrollState = rememberScrollState()
     val editorScrollState = rememberScrollState()
@@ -681,17 +676,7 @@ internal fun ModelServiceSettings(
         showProviderPicker -> 1
         else -> 0
     }
-    val customPredictiveBack = predictiveBackEnabled && LocalPredictiveBackStyle.current == PredictiveBackStyle.FOLLOW_EDGE
-    val predictiveBackState = rememberPredictiveBackGestureState(
-        enabled = customPredictiveBack && modelNestedPageActive,
-        onBack = {
-            skipNextModelTransition = true
-            navigateBackWithinModel()
-        },
-    )
-    BackHandler(enabled = !customPredictiveBack && modelNestedPageActive) {
-        navigateBackWithinModel()
-    }
+    BackHandler(enabled = modelNestedPageActive, onBack = ::navigateBackWithinModel)
     LaunchedEffect(externalBackRequest) {
         if (externalBackRequest > 0 && (editingProfileId != null || showProviderPicker)) {
             navigateBackWithinModel()
@@ -699,15 +684,6 @@ internal fun ModelServiceSettings(
     }
     val editingIndex = profiles.indexOfFirst { it.id == editingProfileId }
     val current = if (draftNewProfile?.id == editingProfileId) draftNewProfile else profiles.getOrNull(editingIndex)
-    val predictiveTargetPage = when (modelPage) {
-        4 -> 2
-        3 -> 2
-        2 -> if (draftNewProfile?.id == editingProfileId) 1 else 0
-        else -> 0
-    }
-    LaunchedEffect(modelPage) {
-        skipNextModelTransition = false
-    }
     var platformMenuExpanded by remember { mutableStateOf(false) }
     val editKey = editingProfileId ?: "none"
     LaunchedEffect(editKey) {
@@ -1309,33 +1285,13 @@ internal fun ModelServiceSettings(
     }
 
     Box(Modifier.fillMaxSize()) {
-        if (predictiveBackState.isInProgress) {
-            Box(Modifier.fillMaxSize()) {
-                renderModelPage(predictiveTargetPage)
-                Box(
-                    Modifier
-                        .fillMaxSize()
-                        .background(
-                            Color.Black.copy(
-                                alpha = 0.22f * (1f - predictiveBackState.progress),
-                            ),
-                        ),
-                )
-            }
-        }
         AnimatedContent(
             targetState = modelPage,
-            modifier = Modifier
-                .fillMaxSize()
-                .predictiveBackTransform(predictiveBackState),
+            modifier = Modifier.fillMaxSize(),
             transitionSpec = {
-                if (skipNextModelTransition) {
-                    EnterTransition.None togetherWith ExitTransition.None
-                } else {
-                    val forward = targetState > initialState
-                    slideInHorizontally(animationSpec = tween(260)) { if (forward) it else -it / 3 }
-                        .togetherWith(slideOutHorizontally(animationSpec = tween(260)) { if (forward) -it / 3 else it })
-                }
+                val forward = targetState > initialState
+                slideInHorizontally(animationSpec = tween(260)) { if (forward) it else -it / 3 }
+                    .togetherWith(slideOutHorizontally(animationSpec = tween(260)) { if (forward) -it / 3 else it })
             },
             label = "model-service-page",
         ) { page ->

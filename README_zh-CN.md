@@ -105,17 +105,11 @@ APK 会生成到 `app/build/outputs/apk/debug/`。Release 签名应仅在本地�
 
 ### ComboLite 插件
 
-打开 **设置 → 插件 → 导入插件 APK** 安装本地插件。插件拥有 Lyra Code 的应用权限，签名与宿主不同时，ComboLite 会在安装前请求授权。安装后可在插件列表中打开或卸载。
+打开 **设置 → 插件**，在右上角三点菜单导入本地 APK、设置插件源、检测更新或一键更新。检测到兼容的新版本时，已安装卡片会显示「可更新」角标。点击卡片可查看 APK 信息、打开页面、运行诊断、还原上一版 APK、更新或卸载。插件使用 Lyra Code 的应用权限，ComboLite 会根据 APK 签名请求安装授权。
 
-运行 `.\gradlew.bat :plugin-example:assembleDebug`，将 `examples/combolite-plugin/build/outputs/apk/debug/` 中的 APK 导入应用。示例按钮显示从 `onLoad` 收到的版本，每次点击计数加一。示例源码包含入口声明，以及宿主提供的 Compose 和 ComboLite 编译依赖。维护时运行 `git submodule update --remote third_party/ComboLite` 更新到 [fork 仓库](https://github.com/lyracode-app/ComboLite) 的最新提交，验证示例后在主仓库记录新的子模块指针。
+运行 `.\gradlew.bat :plugin-example:assembleDebug`，再导入 `examples/combolite-plugin/build/outputs/apk/debug/` 中的 APK。示例包含浅色与深色主题、`power_status` Agent 工具、协议适配和插件页面。可在 **设置 → AI Agent 工具** 单独管理插件提供的工具。
 
-示例插件 1.1 还提供主应用的浅色与深色配色、读取 Android 电源状态的 `power_status` 工具，以及打开系统显示设置的插件操作。启用后即可在 **设置 → AI Agent 工具** 查找或单独关闭该工具。停用或卸载插件会同时撤下它的配色、工具和操作。
-
-开发者可在插件 APK 的 `assets/lyra-extension.json` 中声明扩展，格式见[示例清单](examples/combolite-plugin/src/main/assets/lyra-extension.json)。`version` 为 `1`，`theme`、`tools` 和 `actions` 均可选。
-
-- **主题**支持 `light` 和 `dark` 两套配色，`primary` 与 `background` 使用 `#RRGGBB`。对当前模式，宿主按包名字典序采用第一个已启用且提供该模式配色的插件，并保留用户原有的主题设置。
-- **Agent 工具**声明短名称、描述和对象类型的 JSON Schema。插件入口实现 `LyraToolPlugin.executeTool`，在插件进程的工作线程接收短名称和 JSON 参数，返回文本。宿主使用源自包名的稳定前缀区分不同插件的同名工具。常规对话使用现有工具审批流程。
-- **系统操作**声明名称和显示标签。用户点击后，宿主在插件进程的主线程调用 `LyraActionPlugin.performAction` 并传入当前 Activity。操作使用宿主已有的 Android 权限。接口由宿主提供，开发时使用 `compileOnly`，见[示例入口](examples/combolite-plugin/src/main/java/com/lyracode/example/plugin/ExamplePlugin.kt)。
+开发者可把元信息写入 APK，并在自己的服务器发布可搜索的插件目录。[插件 APK 与插件源规范](docs/PLUGIN_DISTRIBUTION.md)
 
 ## 安全说明
 

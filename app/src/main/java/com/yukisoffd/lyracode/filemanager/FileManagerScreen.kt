@@ -22,6 +22,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.Settings
+import android.util.Log
 import android.webkit.MimeTypeMap
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
@@ -29,8 +30,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.snap
@@ -150,12 +149,8 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import com.yukisoffd.lyracode.ChatController
 import com.yukisoffd.lyracode.ChatScreen
-import com.yukisoffd.lyracode.LocalPredictiveBackStyle
-import com.yukisoffd.lyracode.PredictiveBackStyle
 import com.yukisoffd.lyracode.R
 import com.yukisoffd.lyracode.ToolApprovalDialog
-import com.yukisoffd.lyracode.predictiveBackTransform
-import com.yukisoffd.lyracode.rememberPredictiveBackGestureState
 import com.yukisoffd.lyracode.ai.ChatRecord
 import com.yukisoffd.lyracode.ai.AgentFileEditResult
 import com.yukisoffd.lyracode.data.AppSettings
@@ -226,15 +221,14 @@ internal fun FileManagerScreen(
         }
         Unit
     }
-    val customPredictiveBack = settings.predictiveBackEnabled && LocalPredictiveBackStyle.current == PredictiveBackStyle.FOLLOW_EDGE
-    BackHandler(enabled = !customPredictiveBack && !nativeWindow, onBack = onExit)
+    BackHandler(enabled = !nativeWindow, onBack = onExit)
 
     var openFile by remember { mutableStateOf<Pair<File, TextFileContent>?>(null) }
     var previewFile by remember { mutableStateOf<Pair<File, MediaPreviewKind>?>(null) }
     var pendingPackageInstall by remember { mutableStateOf<File?>(null) }
     val scope = rememberCoroutineScope()
-    val packageInstaller = remember(context, settings, systemCommandExecutor, termuxExecutor) {
-        AndroidPackageInstaller(context, settings, systemCommandExecutor, termuxExecutor)
+    val packageInstaller = remember(settings, systemCommandExecutor, termuxExecutor) {
+        AndroidPackageInstaller(settings, systemCommandExecutor, termuxExecutor)
     }
     LaunchedEffect(openFile?.first?.absolutePath) {
         controller.setEditorContextPath(openFile?.first?.absolutePath)
@@ -341,6 +335,9 @@ internal fun FileManagerScreen(
                                         Toast.LENGTH_LONG,
                                     ).show()
                                 } else {
+                                    if (result.diagnostics.isNotEmpty()) {
+                                        Log.w("AndroidPackageInstaller", result.diagnostics.joinToString("\n"))
+                                    }
                                     val readableFile = withContext(Dispatchers.IO) {
                                         fileOperations.prepareReadableCopy(packageFile).getOrElse { packageFile }
                                     }
@@ -595,8 +592,6 @@ private fun DualPaneFileManager(
     var privilegedDialogOpen by rememberSaveable { mutableStateOf(false) }
     var privilegedRevision by remember { mutableIntStateOf(0) }
     var privilegedStatus by remember { mutableStateOf("") }
-    var skipNextLeftTransition by remember { mutableStateOf(false) }
-    var skipNextRightTransition by remember { mutableStateOf(false) }
     var instancesWarningPane by remember { mutableStateOf<Int?>(null) }
     val shizukuPermissionListener = remember {
         Shizuku.OnRequestPermissionResultListener { requestCode, _ ->
@@ -707,19 +702,7 @@ private fun DualPaneFileManager(
     }
 
     val canNavigateUp = !isFileManagerNavigationRoot(File(activePath), File(activeNavigationRootPath))
-    val customPredictiveBack = settings.predictiveBackEnabled && LocalPredictiveBackStyle.current == PredictiveBackStyle.FOLLOW_EDGE
-    val predictiveBackState = rememberPredictiveBackGestureState(
-        // At the storage root the app shell owns the gesture so it can draw the
-        // conversation page underneath the complete file-manager surface.
-        enabled = customPredictiveBack && canNavigateUp,
-        onBack = {
-            if (activePane == 0) skipNextLeftTransition = true else skipNextRightTransition = true
-            navigateActivePaneBack()
-        },
-    )
-    BackHandler(enabled = !customPredictiveBack && (canNavigateUp || !nativeWindow), onBack = ::navigateActivePaneBack)
-    LaunchedEffect(leftPath) { skipNextLeftTransition = false }
-    LaunchedEffect(rightPath) { skipNextRightTransition = false }
+    BackHandler(enabled = canNavigateUp || !nativeWindow, onBack = ::navigateActivePaneBack)
 
     if (privilegedDialogOpen) {
         PrivilegedFileAccessDialog(
@@ -995,15 +978,11 @@ private fun DualPaneFileManager(
                 Modifier
                     .weight(1f)
                     .fillMaxHeight()
-                    .clipToBounds()
-                    .then(if (activePane == 0) Modifier.predictiveBackTransform(predictiveBackState) else Modifier),
+                    .clipToBounds(),
             ) {
                 AnimatedContent(
                     targetState = leftPath,
-                    transitionSpec = {
-                        if (skipNextLeftTransition) EnterTransition.None togetherWith ExitTransition.None
-                        else fileNavigationTransition(initialState, targetState)
-                    },
+                    transitionSpec = { fileNavigationTransition(initialState, targetState) },
                     label = "left-directory-transition",
                     modifier = Modifier.fillMaxSize(),
                 ) { animatedPath ->
@@ -1039,15 +1018,11 @@ private fun DualPaneFileManager(
                 Modifier
                     .weight(1f)
                     .fillMaxHeight()
-                    .clipToBounds()
-                    .then(if (activePane == 1) Modifier.predictiveBackTransform(predictiveBackState) else Modifier),
+                    .clipToBounds(),
             ) {
                 AnimatedContent(
                     targetState = rightPath,
-                    transitionSpec = {
-                        if (skipNextRightTransition) EnterTransition.None togetherWith ExitTransition.None
-                        else fileNavigationTransition(initialState, targetState)
-                    },
+                    transitionSpec = { fileNavigationTransition(initialState, targetState) },
                     label = "right-directory-transition",
                     modifier = Modifier.fillMaxSize(),
                 ) { animatedPath ->

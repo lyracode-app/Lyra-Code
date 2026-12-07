@@ -1,6 +1,8 @@
 {
   "version": 3,
   "minHostApi": 3,
+  "minLyraCodeVersion": "4.4.0",
+  "priority": 0,
   "allowControlBy": ["com.lyracode.example.controller"],
   "capabilities": [
     {

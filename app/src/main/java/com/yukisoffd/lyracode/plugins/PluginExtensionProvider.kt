@@ -8,13 +8,13 @@ import android.database.Cursor
 import android.net.Uri
 import android.os.Bundle
 import android.util.Log
-import com.combo.core.component.activity.BaseHostActivity
 import com.combo.core.api.IPluginEntryClass
 import com.combo.core.model.PluginInfo
 import com.combo.core.runtime.PluginManager
 import com.combo.core.runtime.ValidationStrategy
 import com.lyracode.plugin.api.LyraCapabilityPlugin
 import com.lyracode.plugin.api.LyraPluginHost
+import com.lyracode.plugin.api.LyraPluginManifest
 import com.yukisoffd.lyracode.R
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
@@ -49,7 +49,7 @@ internal object PluginRuntime {
         application = app
         if (!PluginManager.isInitialized) {
             PluginManager.initialize(app)
-            PluginManager.proxyManager.setHostActivity(BaseHostActivity::class.java)
+            PluginManager.proxyManager.setHostActivity(PluginHostActivity::class.java)
             PluginManager.setValidationStrategy(ValidationStrategy.UserGrant)
             PluginManager.authorizationManager.setAuthorizationHandler(PluginAuthorization(app))
         }
@@ -161,7 +161,7 @@ internal object PluginRuntime {
     }
 
     fun readManifest(file: File): JSONObject = ZipFile(file).use { apk ->
-        val entry = apk.getEntry("assets/lyra-extension.json") ?: throw PluginFailure(R.string.plugins_manifest_missing)
+        val entry = apk.getEntry(LyraPluginManifest.ASSET_PATH) ?: throw PluginFailure(R.string.plugins_manifest_missing)
         require(entry.size in 1..65536) { "Invalid extension manifest size" }
         val bytes = ByteArray(entry.size.toInt())
         java.io.DataInputStream(apk.getInputStream(entry)).use {

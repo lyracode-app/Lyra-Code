@@ -1,12 +1,17 @@
 package com.yukisoffd.lyracode
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
@@ -83,7 +88,7 @@ internal fun NewApiAccountList(settings: AppSettings, revision: Int, onServicesC
             val account = settings.newApiAccount(id)
             val user = account.user
             val saved = account.savedLogin
-            if (!account.isLoggedIn && user == null && saved == null) return@mapNotNull null
+            if (!account.isLoggedIn && user == null && saved?.autoLogin != true) return@mapNotNull null
             val name = user?.optString("display_name").orEmpty().ifBlank { user?.optString("username").orEmpty() }
                 .ifBlank { saved?.username.orEmpty() }.ifBlank { user?.optString("id").orEmpty() }.ifBlank { "New API" }
             AccountRow(id, name, account.siteUrl.orEmpty(), account.isLoggedIn)
@@ -92,28 +97,62 @@ internal fun NewApiAccountList(settings: AppSettings, revision: Int, onServicesC
         if (row.signedIn) onOpen(row.id, "") else loginId = row.id
     }
     loginId?.let { id ->
-        val account = remember(settings, id) { settings.newApiAccount(id) }
-        NewApiLoginDialog(settings, account, onServicesChanged,
-            onAuthenticated = { notice -> loginId = null; onOpen(id, notice) },
-            onDismiss = { loginId = null })
+        key(id) {
+            val account = remember(settings, id) { settings.newApiAccount(id) }
+            NewApiLoginDialog(settings, account, onServicesChanged,
+                onAuthenticated = { notice -> loginId = null; onOpen(id, notice) },
+                onDismiss = { loginId = null },
+                rememberedAccounts = { enabled -> RememberedNewApiAccounts(settings, id, enabled) { loginId = it } })
+        }
     }
 }
 
 @Composable
-internal fun ChatGptAccountList(settings: AppSettings, onAdd: () -> Unit, onSelect: (String, Boolean) -> Unit) {
+private fun RememberedNewApiAccounts(settings: AppSettings, selectedId: String, enabled: Boolean, onSelect: (String) -> Unit) {
+    var rows by remember { mutableStateOf(emptyList<AccountRow>()) }
+    var expanded by remember { mutableStateOf(false) }
+    LaunchedEffect(settings, selectedId) {
+        rows = try {
+            withContext(Dispatchers.IO) {
+                settings.newApiAccountIds().filterNot { it == selectedId }.mapNotNull { id ->
+                    val account = settings.newApiAccount(id)
+                    val saved = account.savedLogin ?: return@mapNotNull null
+                    if (account.isLoggedIn || account.user != null || saved.autoLogin) return@mapNotNull null
+                    AccountRow(id, saved.username, account.siteUrl.orEmpty())
+                }
+            }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+    if (rows.isNotEmpty()) Box {
+        TextButton(enabled = enabled, onClick = { expanded = true }) { Text(uiText(R.string.new_api_remembered_accounts)) }
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            rows.forEach { row ->
+                DropdownMenuItem(text = {
+                    Column {
+                        Text(row.title)
+                        Text(row.subtitle, style = MaterialTheme.typography.bodySmall)
+                    }
+                }, onClick = { expanded = false; onSelect(row.id) })
+            }
+        }
+    }
+}
+
+@Composable
+internal fun ChatGptAccountList(settings: AppSettings, onAdd: () -> Unit, onSelect: (String) -> Unit) {
     val client = settings.chatGptAccount
     val revision by client.accountsRevision.collectAsState()
     val activeId = settings.selectedProfile().chatGptAccountId
     StoredAccountList(revision, load = {
-        client.accounts().map { account ->
-            val status = when {
-                !account.isLoggedIn -> R.string.chatgpt_signed_out
-                account.clientId == activeId -> R.string.chatgpt_active_account
-                else -> R.string.chatgpt_connected
-            }
-            AccountRow(account.clientId, account.label, uiText(status), account.isLoggedIn)
+        client.accounts().filter { it.isLoggedIn }.map { account ->
+            val status = if (account.clientId == activeId) R.string.chatgpt_active_account else R.string.chatgpt_connected
+            AccountRow(account.clientId, account.label, uiText(status))
         }
-    }, onAdd = onAdd) { onSelect(it.id, it.signedIn) }
+    }, onAdd = onAdd) { onSelect(it.id) }
 }
 
 @Composable

@@ -1,6 +1,8 @@
 package com.yukisoffd.lyracode
 
 import android.content.Context
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.platform.app.InstrumentationRegistry
@@ -76,7 +78,10 @@ class WebSearchSettingsInstrumentedTest {
             compose.onNode(hasText(text(R.string.action_later)) and hasAnyAncestor(dialog)).performClick()
         }
         compose.onNodeWithContentDescription(text(R.string.cd_menu)).performClick()
-        compose.onNodeWithText(text(R.string.title_settings)).performClick()
+        val settingsLabel = text(R.string.title_settings)
+        compose.onNode(SemanticsMatcher(settingsLabel) {
+            it.config.getOrNull(SemanticsActions.OnClick)?.label == settingsLabel
+        }).performClick()
         compose.onNodeWithText(text(R.string.menu_web_search)).performScrollTo().performClick()
     }
 
@@ -108,7 +113,7 @@ class WebSearchSettingsInstrumentedTest {
         compose.onNodeWithText(text(R.string.deepseek_search_title)).assertIsDisplayed().performClick()
         compose.onNode(isToggleable()).assertIsOn()
         compose.activityRule.scenario.recreate()
-        compose.onNodeWithText(text(R.string.deepseek_enable_search)).assertIsDisplayed()
+        compose.onNodeWithText(text(R.string.deepseek_enable_search)).performScrollTo().assertIsDisplayed()
         compose.onNode(isToggleable()).assertIsOn()
         back()
         compose.onNodeWithText(text(R.string.title_domain_blacklist)).assertIsDisplayed()

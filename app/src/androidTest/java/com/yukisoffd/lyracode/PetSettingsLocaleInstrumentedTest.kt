@@ -98,61 +98,28 @@ class PetSettingsLocaleInstrumentedTest {
             }
         } finally { audit.close() }
     }
-    @Test fun predictiveBackRevealsTheActualPreviousActivity() {
-        val old = settings.predictiveBackEnabled
-        settings.predictiveBackEnabled = true
-        val main = instrumentation.startActivitySync(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        SystemClock.sleep(1000)
-        val before = instrumentation.uiAutomation.takeScreenshot()!!
-        val activity = open()
-        try {
-            instrumentation.runOnMainSync {
-                activity.onBackPressedDispatcher.dispatchOnBackStarted(BackEventCompat(0f, 300f, 0f, BackEventCompat.EDGE_LEFT))
-                repeat(5) { activity.onBackPressedDispatcher.dispatchOnBackProgressed(BackEventCompat(600f, 300f, .8f, BackEventCompat.EDGE_LEFT)) }
-            }
-            SystemClock.sleep(300)
-            val preview = instrumentation.uiAutomation.takeScreenshot()!!
-            try {
-                var equal = 0
-                var samples = 0
-                for (x in 30 until before.width / 3 step 20) for (y in before.height / 4 until before.height * 3 / 4 step 20) {
-                    samples++
-                    if (before.getPixel(x, y) == preview.getPixel(x, y)) equal++
-                }
-                assertTrue("Previous activity must remain visible: $equal / $samples", equal > samples * .9)
-                java.io.File(context.externalCacheDir, "pet-back-preview.png").outputStream().use { preview.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
-            } finally { preview.recycle() }
-            instrumentation.runOnMainSync { activity.onBackPressedDispatcher.onBackPressed() }
-            SystemClock.sleep(450)
-            assertTrue(activity.isFinishing)
-        } finally {
-            before.recycle()
-            instrumentation.runOnMainSync { activity.finish(); main.finish() }
-            settings.predictiveBackEnabled = old
-        }
-    }
-    @Test fun predictiveBackHonorsSwitchAndBothEdgesThenCancelsOrCommits() {
+    @Test fun petSettingsUsesWindowBackWhenEnabledAndClosesInBothModes() {
         val old = settings.predictiveBackEnabled
         try {
             for (enabled in listOf(true, false)) {
                 settings.predictiveBackEnabled = enabled
                 val activity = open()
                 try {
+                    instrumentation.runOnMainSync {
+                        assertEquals(!enabled, activity.onBackPressedDispatcher.hasEnabledCallbacks())
+                    }
                     for (edge in listOf(BackEventCompat.EDGE_LEFT, BackEventCompat.EDGE_RIGHT)) {
                         val baseline = titleX(activity)
                         instrumentation.runOnMainSync {
                             activity.onBackPressedDispatcher.dispatchOnBackStarted(BackEventCompat(0f, 300f, 0f, edge))
                             activity.onBackPressedDispatcher.dispatchOnBackProgressed(BackEventCompat(100f, 300f, .3f, edge))
                         }
-                        SystemClock.sleep(180)
-                        val delta = titleX(activity) - baseline
-                        if (!enabled) assertEquals(0f, delta, 2f)
-                        else if (edge == BackEventCompat.EDGE_LEFT) assertTrue("Left edge must move right: $delta", delta > 10f)
-                        else assertTrue("Right edge must move left: $delta", delta < -10f)
-                        instrumentation.runOnMainSync { activity.onBackPressedDispatcher.dispatchOnBackCancelled() }
-                        SystemClock.sleep(800)
-                        assertFalse(activity.isFinishing)
+                        instrumentation.waitForIdleSync()
                         assertEquals(baseline, titleX(activity), 2f)
+                        instrumentation.runOnMainSync {
+                            activity.onBackPressedDispatcher.dispatchOnBackCancelled()
+                            assertFalse(activity.isFinishing)
+                        }
                     }
                     instrumentation.runOnMainSync { activity.onBackPressedDispatcher.onBackPressed() }
                     SystemClock.sleep(400)

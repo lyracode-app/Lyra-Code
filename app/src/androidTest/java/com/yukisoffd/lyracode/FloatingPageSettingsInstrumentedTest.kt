@@ -4,6 +4,7 @@ import android.content.Context
 import android.view.View
 import android.view.ViewGroup
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.platform.app.InstrumentationRegistry
@@ -68,7 +69,10 @@ class FloatingPageSettingsInstrumentedTest {
             compose.onNode(hasText(text(R.string.action_later)) and hasAnyAncestor(dialog)).performClick()
         }
         compose.onNodeWithContentDescription(text(R.string.cd_menu)).performClick()
-        compose.onNodeWithText(text(R.string.title_settings)).performClick()
+        val settingsLabel = text(R.string.title_settings)
+        compose.onNode(SemanticsMatcher(settingsLabel) {
+            it.config.getOrNull(SemanticsActions.OnClick)?.label == settingsLabel
+        }).performClick()
         compose.onNodeWithText(text(R.string.menu_device_interaction)).performScrollTo().performClick()
         compose.onNodeWithText(text(R.string.device_interaction_open_manual_control)).performScrollTo().performClick()
         val stop = compose.onNodeWithText(text(R.string.manual_control_stop)).fetchSemanticsNode().boundsInRoot

@@ -48,6 +48,7 @@
     <string name="new_api_open_website">Visit platform website</string>
     <string name="provider_hold_to_reveal_key">Hold to show this API Key; release to hide</string>
     <string name="new_api_remember_credentials">Remember credentials</string>
+    <string name="new_api_remembered_accounts">Use remembered credentials</string>
     <string name="new_api_auto_login">Sign in automatically</string>
     <string name="new_api_saved_login_hint">Remembered credentials are encrypted on this device and filled in next time. Auto sign-in requires remembered credentials. Signing out turns off auto sign-in; two-factor verification still requires your input.</string>
     <string name="new_api_secure_storage_unavailable">Encrypted storage is unavailable on this device. You can sign in, but credentials cannot be remembered.</string>
