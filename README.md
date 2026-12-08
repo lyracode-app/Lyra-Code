@@ -15,14 +15,14 @@
 </p>
 
 <p align="center">
-  <img alt="Version" src="https://img.shields.io/badge/version-4.3.2-blue" />
+  <img alt="Version" src="https://img.shields.io/badge/version-4.4.0-blue" />
   <img alt="Android" src="https://img.shields.io/badge/Android-8.0%2B-3DDC84?logo=android&logoColor=white" />
   <a href="https://github.com/termux/proot"><img alt="PRoot Linux" src="https://img.shields.io/badge/PRoot-Linux-FCC624?logo=linux&logoColor=black" /></a>
   <a href="https://github.com/termux/termux-app"><img alt="Termux" src="https://img.shields.io/badge/Termux-integrated-000000" /></a>
   <img alt="License" src="https://img.shields.io/badge/license-AGPL--3.0-orange" />
 </p>
 
-Lyra Code turns an Android device into an AI-assisted full-stack development environment. Its core is not just chat, file management, or code editing: the Agent can work inside app-managed **PRoot Linux environments** or an existing **Termux environment** to edit projects, install toolchains, run commands, build and test code, start services, and debug applications directly on Android.
+Lyra Code turns an Android device into an AI-assisted full-stack development environment. The Agent works inside an app-managed **PRoot Linux** environment or your existing **Termux** install: it edits projects, installs toolchains, runs commands, builds and tests code, starts services, and debugs apps on the device itself.
 
 ## Screenshots
 
@@ -30,14 +30,14 @@ Lyra Code turns an Android device into an AI-assisted full-stack development env
 | --- | --- | --- |
 | <img src="example-img/chat.png" alt="Chat screen" width="260" /> | <img src="example-img/set.png" alt="Settings screen" width="260" /> | <img src="example-img/agent.png" alt="Agent tools screen" width="260" /> |
 
-## Built for Android full-stack development
+## Highlights
 
-- **Complete Linux userspace with PRoot:** download the verified Debian Trixie seed or import compatible rootfs archives such as Ubuntu and Alpine. Keep multiple environments, use distro package managers and development toolchains, and access each environment from the shared terminal or the Agent's `proot_command` tool.
-- **First-class Termux integration:** `run_command` calls Termux RunCommandService and returns the exit code, stdout, and stderr. This lets the Agent use your existing Termux packages, scripts, and workspace; Termux:API is optional.
-- **Agent-driven coding loop:** use OpenAI-compatible, Anthropic, or Gemini APIs to search, read, edit, and review project files; execute commands; inspect diffs; follow TODO plans; search the web; and use Skills.
-- **On-device app and web workflows:** run front-end or back-end development commands in Linux/Termux, then preview static sites with the built-in HTTP/HTTPS mini server and inspect live request and JavaScript-error logs.
+- **Real Linux on the phone:** download the verified Debian Trixie seed or import compatible rootfs archives such as Ubuntu and Alpine. Keep multiple environments and use distro package managers and full toolchains.
+- **Your existing Termux:** `run_command` calls Termux RunCommandService and returns the exit code, stdout and stderr, so existing Termux packages, scripts and workspaces keep working; Termux:API is optional.
+- **Agent coding loop:** OpenAI-compatible, Anthropic or Gemini APIs; search, read, edit and review files, run commands, inspect diffs, follow TODO plans, search the web, use Skills.
+- **Preview and inspect:** run front-end or back-end commands, then serve static sites with the built-in HTTP/HTTPS mini server and follow live request and JavaScript-error logs.
 
-## Two local execution paths
+## Two execution paths
 
 | | App-internal PRoot Linux | External Termux |
 | --- | --- | --- |
@@ -46,55 +46,66 @@ Lyra Code turns an Android device into an AI-assisted full-stack development env
 | Terminal | Built in; one persistent session per Linux environment | Continue using Termux itself |
 | Best for | Debian/Ubuntu/Alpine toolchains and isolated distro environments | Android-native Termux workflows and an existing setup |
 
-PRoot is available without installing Termux; the two modes can coexist. PRoot uses the Android host kernel, so it is not a VM, root access, or a security boundary.
+PRoot needs no Termux installation, and both modes can coexist. PRoot shares the Android kernel, so it is not a VM, root access, or a security boundary.
 
-## Supporting toolkit
-
-- Workspace file search and editing, change review, diff visualization, TODO/process records, native downloads, background tasks, and scheduled tasks.
-- Sora Editor with TextMate highlighting, line numbers, search, navigation, wrapping, `.bak` backups, and an AI editing panel; plus a dual-pane Android file manager.
-- MCP client/server, SSH, SMTP/IMAP, WebDAV, FTP/FTPS/SFTP, native HTTP/HTTPS downloads, and natural-language configuration.
-- Importable Skills, image input and annotation, Markdown/LaTeX/media rendering, device diagnostics, usage statistics, and local/WebDAV backups.
-- SVG previews in AI answers: raw inline SVG, `svg` code fences, and SVG data URLs (percent encoded or Base64), with fullscreen viewing and original `.svg` saving. Static images use AndroidSVG; SMIL and CSS animations play through an isolated WebView image renderer. SVG scripts, external resources, and interactive document events are disabled. Static AndroidSVG previews do not support filters or `foreignObject`.
-- AI charts rendered offline in answers: flowcharts, sequence diagrams, Gantt charts, line/bar/pie charts, mind maps, architecture and relationship diagrams, and electrical circuit schematics, with fullscreen viewing and PNG/SVG/source export. See [inline charts](docs/CHARTS.md).
-- Optional Shizuku and Root tools, each independently switchable.
-- Supports forwarding Linux GUI graphics within PRoot to Android pages, which can assist in debugging and developing Linux projects with a GUI.
-
-### Device interaction
-
-Enable device interaction and accessibility in **Settings > Device interaction**, then send tasks through floating chat. The AI first calls `device_get_capabilities` to check actual ADB Shell permissions and availability. When Shell is available, it combines Shizuku Shell, accessibility controls and image recognition, verifying the results of its actions. Image recognition requires a configured vision model.
-
-**Device interaction full access** is off by default. Enabling it requires Android screen-lock credential or biometric verification; devices without a secure screen lock cannot enable it. Once authenticated, the AI can operate any app and perform sensitive actions without the repeated approvals used in standard mode. Turning it off restores standard restrictions. Lyra Code never reads or stores credentials or biometric data, and the grant is excluded from backups and device transfers. Full access does not grant missing Shell, Root or other Android permissions; operations remain subject to actual system capabilities.
-
-## Getting started
+## Quick start
 
 1. Add a model provider and select a model.
-2. Open **Settings > PRoot Linux**, then download Debian or import a compatible rootfs. No Termux installation is required for this path.
-3. Open a terminal or let the Agent use `proot_command` to set up the project's language runtimes, dependencies, build tools, and services.
-4. Optionally connect Termux to reuse an existing Termux development environment.
+2. Open **Settings > PRoot Linux** and download Debian or import a compatible rootfs. No Termux installation is required for this path.
+3. Open a terminal, or let the Agent use `proot_command` to set up language runtimes, dependencies, build tools and services.
+4. Optionally connect Termux to reuse an existing development environment.
 
-To enable Termux command execution, run this once in Termux:
+<details>
+<summary><strong>Connect Termux (one-time setup)</strong></summary>
+
+Run this once in Termux:
 
 ```bash
 mkdir -p ~/.termux && (grep -qxF 'allow-external-apps=true' ~/.termux/termux.properties || echo 'allow-external-apps=true' >> ~/.termux/termux.properties) && termux-reload-settings
 ```
 
-Then grant the Termux `RUN_COMMAND` permission from Lyra Code settings. Without that permission, only `run_command` is disabled; app-internal PRoot Linux continues to work.
+Then grant the Termux `RUN_COMMAND` permission from Lyra Code settings. Without it only `run_command` is disabled; app-internal PRoot Linux keeps working.
 
-### PRoot Linux notes
+</details>
 
-- Every APK includes the small PRoot engine, but not a rootfs. The managed runtime matches your device's architecture and does not emulate other architectures.
-- Granting Android “All files access” mounts shared storage at `/storage` and primary storage at `/sdcard`; a directly accessible workspace is mounted at `/workspace`. Android app-UID and SELinux restrictions still apply.
-- Workspace selection starts with shared storage or proot. Shared storage keeps the system directory permission flow; proot lets you choose a Linux ID and then a directory inside that instance. Proot workspaces use the app-private filesystem without shared-storage permissions, supporting development with Unix permissions, symbolic links, and binary files.
-- Linux rootfs instances are mutable app data. Clearing app data or uninstalling Lyra Code removes them, and they are excluded from Android cloud backup/device transfer.
-- See [App-internal PRoot Linux environments](docs/DEBIAN_RUNTIME.md) for supported archives, lifecycle, storage, limitations, and source information.
+<details>
+<summary><strong>PRoot Linux notes</strong></summary>
 
-## Web access
+- Every APK includes the small PRoot engine but no rootfs. The managed runtime matches the device architecture and does not emulate other architectures.
+- With Android “All files access”, shared storage mounts at `/storage`, primary storage at `/sdcard`, and a directly accessible workspace at `/workspace`. Android app-UID and SELinux restrictions still apply.
+- Workspaces start from shared storage (system directory permission flow) or from proot (choose a Linux ID, then a directory inside it). Proot workspaces use app-private storage without shared-storage permissions, so Unix permissions, symbolic links and binary files work.
+- Rootfs instances are mutable app data: clearing app data or uninstalling Lyra Code removes them, and Android cloud backup/device transfer excludes them.
+- Supported archives, lifecycle, storage, limitations and source information: [App-internal PRoot Linux environments](docs/DEBIAN_RUNTIME.md).
 
-Start **Settings → Web access** on your phone, then open its address in a desktop browser and enter the access code. Chat, upload desktop files, browse session history, and adjust agent settings in sync with the phone. The foreground Activity keeps the screen awake while the service runs. See [Web access](docs/WEB_ACCESS.md) for LAN/public access, directory permissions, and verification.
+</details>
+
+<details>
+<summary><strong>Toolkit and advanced features</strong></summary>
+
+- **Web access:** start **Settings → Web access** on the phone, then open its address in a desktop browser and enter the access code to use chat, session history, file upload and agent settings in sync. The foreground Activity keeps the screen awake while the service runs.
+- Workspace search and editing, change review, diff visualization, TODO/process records, native downloads, background tasks and scheduled tasks.
+- Sora Editor with TextMate highlighting, line numbers, search, navigation, wrapping, `.bak` backups and an AI editing panel, plus a dual-pane file manager.
+- MCP client/server, SSH, SMTP/IMAP, WebDAV, FTP/FTPS/SFTP, native HTTP/HTTPS downloads, and natural-language configuration.
+- Skills import, image input and annotation, Markdown/LaTeX/media rendering, device diagnostics, usage statistics, and local/WebDAV backups.
+- **SVG previews:** raw inline SVG, `svg` code fences and SVG data URLs (percent encoded or Base64), with fullscreen viewing and `.svg` export. Static images use AndroidSVG; SMIL and CSS animations play in an isolated WebView with SVG scripts and external resources disabled. Static previews do not support filters or `foreignObject`.
+- **Offline AI charts:** flowcharts, sequence diagrams, Gantt charts, line/bar/pie charts, mind maps, architecture and relationship diagrams, and circuit schematics, with fullscreen viewing and PNG/SVG/source export. See [inline charts](docs/CHARTS.md).
+- Optional Shizuku and Root tools, each independently switchable.
+- Linux GUI graphics forwarded from PRoot to Android pages, useful for debugging and developing GUI projects.
+
+</details>
+
+<details>
+<summary><strong>Device interaction and full access</strong></summary>
+
+Enable device interaction and accessibility in **Settings > Device interaction**, then send tasks through floating chat. The AI calls `device_get_capabilities` first to check actual ADB Shell permissions and availability; when Shell is available it combines Shizuku Shell, accessibility controls and image recognition, and verifies the results of its actions. Image recognition requires a configured vision model.
+
+**Device interaction full access** is off by default. Enabling it requires Android screen-lock credential or biometric verification, and devices without a secure screen lock cannot enable it. Once authenticated, the AI can operate any app and perform sensitive actions without the repeated approvals used in standard mode; turning it off restores standard restrictions. Lyra Code never reads or stores credentials or biometric data, and the grant is excluded from backups and device transfers. Full access does not grant missing Shell, Root or other Android permissions, and operations remain subject to actual system capabilities.
+
+</details>
 
 ## Build
 
-Requirements: JDK 17, Android SDK 37, and Android Studio or a command-line Android SDK. The minimum supported version is Android 8.0 (API 26).
+Requirements: JDK 17, Android SDK 37, and Android Studio or a command-line Android SDK. Minimum supported version is Android 8.0 (API 26).
 
 ```powershell
 git submodule update --init --recursive
@@ -103,23 +114,22 @@ git submodule update --init --recursive
 
 The APK is generated under `app/build/outputs/apk/debug/`. Configure release signing locally, and never commit signing keys, keystores, API keys, `.env`, `local.properties`, or other private files.
 
-Builds generate one universal APK by default; release builds enable R8 and resource shrinking. Per-ABI builds remain available with `-Plyra.abiSplits=true`. See [APK size optimization](docs/APK_SIZE.md) for build switches, size analysis, and update compatibility.
+<details>
+<summary><strong>Build options, plugins and the plugin example</strong></summary>
 
-### ComboLite plugins
+- Builds generate one universal APK by default; release builds enable R8 and resource shrinking. Per-ABI builds remain available with `-Plyra.abiSplits=true`.
+- **ComboLite plugins:** open **Settings → Plugins** and use the three-dot menu to import a local APK, add a plugin source, check for updates, or update all installed plugins. A badge marks each installed plugin with a compatible update; tap one to see its APK metadata, open its page, run diagnostics, restore its previous APK, update it, or uninstall it. Plugins run with Lyra Code’s permissions, and ComboLite asks for authorization when the signing certificate requires it.
+- **Plugin example:** run `.\gradlew.bat :plugin-example:assembleDebug` and import the APK from `examples/combolite-plugin/build/outputs/apk/debug/`. It includes light and dark themes, the `power_status` Agent tool, a protocol adapter and plugin pages; manage plugin tools under **Settings → AI Agent tools**. Developers can package metadata in the APK and publish a searchable catalog on their own server: [Plugin APK and source specification](docs/PLUGIN_DISTRIBUTION.md).
 
-Open **Settings → Plugins** and use the three-dot menu to import a local APK, add a plugin source, check for updates, or update all installed plugins. A badge marks each installed plugin with a compatible update. Tap an installed plugin to see its APK metadata, open its page, run diagnostics, restore its previous APK, update it, or uninstall it. Plugins run with Lyra Code’s permissions. ComboLite asks for authorization when required by the signing certificate.
-
-Build the interactive example with `.\gradlew.bat :plugin-example:assembleDebug` and import the APK from `examples/combolite-plugin/build/outputs/apk/debug/`. The example includes light and dark themes, the `power_status` Agent tool, a protocol adapter, and plugin pages. **Settings → AI Agent tools** lets users manage individual plugin tools.
-
-Developers can package metadata in the APK and publish a searchable catalog on their own server. [Plugin APK and source specification](docs/PLUGIN_DISTRIBUTION.md)
+</details>
 
 ## Security
 
-Lyra Code can execute commands, modify files, start servers, and connect to third-party services. Review Agent tool calls, use HTTPS/TLS or trusted networks for remote endpoints, protect backups that contain secrets, and only install rootfs archives, Skills, scripts, and MCP servers you trust. PRoot processes have Lyra Code's Android permissions and must not be treated as isolated from the app.
+Lyra Code can execute commands, modify files, start servers and connect to third-party services. Review Agent tool calls, use HTTPS/TLS or trusted networks for remote endpoints, protect backups that contain secrets, and install only rootfs archives, Skills, scripts and MCP servers you trust. PRoot processes have Lyra Code’s Android permissions and must not be treated as isolated from the app.
 
 ## Contributing
 
-Pull requests are welcome from anyone. Frequent contributors may apply to join the organization. AI-assisted contributions are welcome, but contributors must test and review their changes, remain responsible for the result, and describe the test scope in the PR.
+Pull requests are welcome from anyone; frequent contributors may apply to join the organization. AI-assisted contributions are welcome, but contributors must test and review their changes, remain responsible for the result, and describe the test scope in the PR.
 
 ## License
 
