@@ -38,6 +38,12 @@ This document summarizes the main third-party components used by Lyra Code. It i
 | RikkaHub workspace runtime artifacts | GNU AGPL 3.0 | The pinned PRoot binaries and the Android `nativeLibraryDir` execution approach were obtained from RikkaHub's workspace module. The PRoot binaries retain their own GPL-2.0-or-later terms; RikkaHub's AGPL-3.0 license covers its own project material and does not replace the PRoot license. |
 | Debian Trixie ARM64 / amd64 root filesystems (on-demand download) | Per-package Debian licenses | The pinned rootfs is produced by the official `debuerreotype/docker-debian-artifacts` project. It is not stored in the APK; supported users can request a verified download. It contains many independently licensed Debian packages whose package copyright/license information must be preserved. |
 
+## Design References
+
+| Project | License | Notes |
+| --- | --- | --- |
+| [PageKit](https://github.com/Ken-u/PageKit#license) | Apache-2.0 | Design reference for the built-in WebView search, page extraction, and browser interaction. The license text is available offline in the app. |
+
 ## Test-Only Dependencies
 
 The web companion additionally packages the repository's existing Marked (MIT) and DOMPurify (Apache-2.0 or MPL-2.0) distributions for offline Markdown rendering and sanitization. Their original notices are retained in `app/src/main/assets/web-access/marked-LICENSE.txt` and `dompurify-LICENSE.txt`.

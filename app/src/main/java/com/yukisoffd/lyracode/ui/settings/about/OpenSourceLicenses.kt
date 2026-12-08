@@ -94,6 +94,8 @@ private val applicationNotices = listOf(
         "https://github.com/lyracode-app/ComboLite/blob/master/LICENSE", APACHE_LICENSE_ASSET),
     apache("AndroidX Activity Compose", R.string.ui_compose_activity_integration),
     apache("AndroidX Browser", R.string.license_browser_note),
+    apache("PageKit", R.string.license_pagekit_note,
+        "https://github.com/Ken-u/PageKit#license", APACHE_LICENSE_ASSET),
     apache("Jetpack Compose UI", R.string.ui_declarative_ui_framework),
     apache("Jetpack Compose Material 3", R.string.ui_material_design_3_components),
     apache("Jetpack Compose Material Icons Extended", R.string.ui_ui_icon_library),
