@@ -184,7 +184,7 @@
     <string name="label_reasoning">推理深度</string>
     <string name="label_sub_agent_orchestration">子代理編排</string>
     <string name="subtitle_sub_agent_orchestration">複雜任務允許主模型分派獨立子代理</string>
-    <string name="subtitle_sub_agent_no_models">請先在設定中新增並啟用子代理模型</string>
+    <string name="subtitle_sub_agent_no_models">預設使用目前對話的模型</string>
     <string name="reasoning_low">低</string>
     <string name="reasoning_medium">中</string>
     <string name="reasoning_high">高</string>
@@ -1278,7 +1278,7 @@
 
     <!-- Sub Agents -->
     <string name="title_sub_agent_orchestration">子代理編排</string>
-    <string name="sub_agent_settings_desc">開啟後，主模型可在複雜任務中呼叫 run_sub_agents，將獨立子任務交給已啟用的子代理模型執行。子代理對話不進入普通曆史，只把最終結果返回主模型。</string>
+    <string name="sub_agent_settings_desc">主模型可委派獨立任務並指定推理等級。可從執行狀態或歷史對話查看子代理對話。</string>
     <string name="label_sub_agent_models">子代理模型</string>
     <string name="label_sub_agent_max_tasks">每批最大任務數</string>
     <string name="label_sub_agent_max_concurrency">最大併發子代理數</string>
@@ -1287,7 +1287,7 @@
     <string name="action_increase">增加</string>
     <string name="label_sub_agent_default_name">子代理模型</string>
     <string name="sub_agent_default_desc">擅長程式碼審查、Bug 檢查、資料核驗或獨立方案分析。</string>
-    <string name="sub_agent_empty_hint">暫無子代理模型。請從已新增的模型服務中選擇模型，並填寫它擅長的任務說明。</string>
+    <string name="sub_agent_empty_hint">未啟用專用子代理模型時，子代理使用目前對話的模型。</string>
     <string name="notice_sub_agent_deleted">子代理已刪除</string>
     <string name="notice_sub_agent_saved">子代理已儲存</string>
     <string name="title_delete_sub_agent">刪除子代理模型</string>
@@ -1776,7 +1776,7 @@
     <string name="ui_sent">已傳送</string>
     <string name="ui_generating">輸出中</string>
     <string name="ui_cache_hit">快取命中</string>
-    <string name="deepseek_cache_hit_rate">%1$.1f%%</string>
+    <string name="deepseek_cache_hit_rate">快取命中 %1$.1f%%</string>
     <string name="ui_model_completed">模型完成</string>
     <string name="ui_tool_complete">工具完成：</string>
     <string name="ui_request_interrupted_after_1_s_automatic_retries_this_turn">請求中斷：已自動重試 %1$s 次，仍無法繼續。已保留本輪已輸出的思維鏈和正文；可切換模型，或待 API 恢復後繼續任務。</string>

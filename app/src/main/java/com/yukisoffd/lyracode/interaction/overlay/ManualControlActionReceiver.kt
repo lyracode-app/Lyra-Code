@@ -40,6 +40,7 @@ class ManualControlActionReceiver : BroadcastReceiver() {
             ManualControlOverlayProtocol.COMMAND_STOP -> ManualControlController.stop()
             ManualControlOverlayProtocol.COMMAND_SUBMIT -> com.yukisoffd.lyracode.interaction.session.DeviceTaskCoordinator.submit(
                 context, intent.getStringExtra(ManualControlOverlayProtocol.EXTRA_INPUT).orEmpty(),
+                intent.getStringExtra(ManualControlOverlayProtocol.EXTRA_MODEL_SELECTION),
             )
             ManualControlOverlayProtocol.COMMAND_APPROVAL -> com.yukisoffd.lyracode.interaction.session.DeviceApprovalBroker.respond(
                 intent.getStringExtra(ManualControlOverlayProtocol.EXTRA_REQUEST_ID).orEmpty(),

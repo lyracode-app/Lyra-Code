@@ -46,11 +46,12 @@ class SubAgentRecoveryInstrumentedTest {
             message = store.addMessage(conversation, "user", "history before upgrade")
             // The preceding schema is identical except for the new table and version.
             store.writableDatabase.execSQL("DROP TABLE sub_agent_tasks")
+            store.writableDatabase.execSQL("ALTER TABLE conversations DROP COLUMN parent_conversation_id")
             store.writableDatabase.version = 12
         }
         assertTrue(path.isFile)
         ConversationStore(isolated).use { store ->
-            assertEquals(14, store.readableDatabase.version)
+            assertEquals(15, store.readableDatabase.version)
             assertEquals("history before upgrade", store.message(message)?.content)
             assertNotNull(store.conversation(conversation))
             store.beginSubAgentBatch(conversation, "migrated", message, listOf(seed(0, false)))
@@ -82,11 +83,12 @@ class SubAgentRecoveryInstrumentedTest {
             db.execSQL("DROP TABLE sub_agent_tasks")
             db.execSQL("ALTER TABLE legacy_sub_agent_tasks RENAME TO sub_agent_tasks")
             db.execSQL("CREATE INDEX idx_sub_agent_tasks_open ON sub_agent_tasks(parent_conversation_id, delivered)")
+            db.execSQL("ALTER TABLE conversations DROP COLUMN parent_conversation_id")
             db.version = 13
         }
         ConversationStore(isolated).use { store ->
             val batch = requireNotNull(store.openSubAgentBatch(parent))
-            assertEquals(14, store.readableDatabase.version)
+            assertEquals(15, store.readableDatabase.version)
             assertEquals("", batch.toolCallId)
             assertEquals(user, batch.userMessageId)
             assertEquals("task 0", batch.tasks.single().taskText)
@@ -104,7 +106,35 @@ class SubAgentRecoveryInstrumentedTest {
         }
     }
 
-    @Test fun version13DowngradeIsRejectedWithoutDamagingVersion14History() = withDatabase { isolated, _ ->
+    @Test fun version14RecoversParentEvenAfterBatchPruningAndBackupRestore() = withDatabase { isolated, _ ->
+        val parent: Long
+        val child: Long
+        ConversationStore(isolated).use { store ->
+            parent = store.createConversation("profile", "model", workspaceUri = "content://test/work")
+            val user = store.addMessage(parent, "user", "prepare")
+            child = store.createConversation("profile", "model", mode = ConversationStore.MODE_SUBAGENT)
+            store.beginSubAgentBatch(parent, "legacy", user, listOf(seed(0, true)))
+            store.attachSubAgentTaskChild(parent, "legacy", 0, child)
+            val db = store.writableDatabase
+            db.execSQL("ALTER TABLE conversations DROP COLUMN parent_conversation_id")
+            db.execSQL("ALTER TABLE sub_agent_tasks DROP COLUMN reasoning_effort")
+            db.version = 14
+        }
+        ConversationStore(isolated).use { store ->
+            store.writableDatabase.execSQL("DELETE FROM sub_agent_tasks")
+            val restored = requireNotNull(store.conversation(child))
+            assertEquals(parent, restored.parentConversationId)
+            assertEquals("task 0", restored.title)
+            assertEquals("content://test/work", restored.workspaceUri)
+            val backup = store.exportJson()
+            store.importJson(backup, "replace")
+            val history = store.conversations(ConversationStore.MODE_NORMAL, includeSubAgents = true)
+            assertEquals(history.single { it.mode == ConversationStore.MODE_NORMAL }.id,
+                history.single { it.mode == ConversationStore.MODE_SUBAGENT }.parentConversationId)
+        }
+    }
+
+    @Test fun version13DowngradeIsRejectedWithoutDamagingCurrentHistory() = withDatabase { isolated, _ ->
         var message = 0L
         ConversationStore(isolated).use { store ->
             val parent = store.createConversation("test", "test")
@@ -115,10 +145,10 @@ class SubAgentRecoveryInstrumentedTest {
             override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = error("Downgrade expected")
         }.use { legacy ->
             val error = assertThrows(SQLiteException::class.java) { legacy.writableDatabase }
-            assertTrue(error.message.orEmpty(), error.message.orEmpty().contains("14 to 13"))
+            assertTrue(error.message.orEmpty(), error.message.orEmpty().contains("15 to 13"))
         }
         ConversationStore(isolated).use { store ->
-            assertEquals(14, store.readableDatabase.version)
+            assertEquals(15, store.readableDatabase.version)
             assertEquals("keep after rejected downgrade", store.message(message)?.content)
         }
     }

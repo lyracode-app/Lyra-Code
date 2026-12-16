@@ -19,6 +19,7 @@ class SubAgentTaskSchemaTest {
             "expected_output",
             "capability_hint",
             "preferred_agent",
+            "reasoning_effort",
             "user_message_id",
             "tool_call_id",
             "status",
@@ -29,7 +30,7 @@ class SubAgentTaskSchemaTest {
             assertTrue("missing column $column", ddl.contains(column))
         }
         assertTrue(ddl.contains("PRIMARY KEY (parent_conversation_id, batch_id, task_index)"))
-        assertEquals(14, SubAgentTaskSchema.DATABASE_VERSION)
+        assertEquals(15, SubAgentTaskSchema.DATABASE_VERSION)
         assertEquals("ALTER TABLE sub_agent_tasks ADD COLUMN tool_call_id TEXT NOT NULL DEFAULT ''", SubAgentTaskSchema.UPGRADE_13_TO_14)
         assertTrue(SubAgentTaskSchema.CREATE_INDEX.contains("idx_sub_agent_tasks_open"))
     }

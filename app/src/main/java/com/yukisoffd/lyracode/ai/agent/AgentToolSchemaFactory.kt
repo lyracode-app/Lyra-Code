@@ -485,7 +485,7 @@ internal class AgentToolSchemaFactory(
                 optional = listOf("server_id" to "string", "remote_path" to "string", "local_path" to "string", "global_path" to "string"),
             ),
         )
-        if (allowSubAgents && settings.subAgentOrchestrationEnabled && settings.enabledSubAgents().isNotEmpty()) {
+        if (allowSubAgents && settings.subAgentOrchestrationEnabled) {
             definitions.put(buildSubAgentFunction(settings.subAgentMaxTasks))
         }
         MediaGenerationKind.entries.forEach { kind ->

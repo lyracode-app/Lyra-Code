@@ -54,15 +54,19 @@ internal class DeepSeekBpeEncoder private constructor(
     private fun countSplit(text: String, start: Int, end: Int, step: Int): Long {
         if (start == end) return 0L
         if (step == splits.size) return countBpe(text.substring(start, end).toByteArray(Charsets.UTF_8))
-        val matcher = splits[step].matcher(text).region(start, end)
-        var cursor = start
+        // Android ICU prepares the entire matcher input even with region(start, end).
+        // Passing the full tool result for every small span makes multiline input quadratic.
+        // Each isolated split has opaque bounds, so use the same bounds on a local slice.
+        val span = text.substring(start, end)
+        val matcher = splits[step].matcher(span)
+        var cursor = 0
         var total = 0L
         while (matcher.find()) {
-            total += countSplit(text, cursor, matcher.start(), step + 1)
-            total += countSplit(text, matcher.start(), matcher.end(), step + 1)
+            total += countSplit(span, cursor, matcher.start(), step + 1)
+            total += countSplit(span, matcher.start(), matcher.end(), step + 1)
             cursor = matcher.end()
         }
-        return total + countSplit(text, cursor, end, step + 1)
+        return total + countSplit(span, cursor, span.length, step + 1)
     }
 
     private data class Candidate(

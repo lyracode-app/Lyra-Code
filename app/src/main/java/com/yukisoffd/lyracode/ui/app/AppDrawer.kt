@@ -116,6 +116,7 @@ import androidx.compose.material.icons.filled.*
 import com.yukisoffd.lyracode.data.AppSettings
 import com.yukisoffd.lyracode.data.ChatProject
 import com.yukisoffd.lyracode.data.Conversation
+import com.yukisoffd.lyracode.data.ConversationStore
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -1257,7 +1258,10 @@ internal fun KimiConversationRow(
                     Text(conversation.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
                 }
                 Text(
-                    listOf(conversation.status, conversation.model).filter { it.isNotBlank() }.joinToString(" · "),
+                    listOf(
+                        if (conversation.mode == ConversationStore.MODE_SUBAGENT) LocalContext.current.getString(R.string.label_sub_agent_short) else "",
+                        conversation.status, conversation.model,
+                    ).filter { it.isNotBlank() }.joinToString(" · "),
                     color = KimiMuted,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -1371,17 +1375,19 @@ internal fun HistoryConversationActionsDialog(
         title = { Text(context.getString(R.string.title_session_actions)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(
-                    value = title,
-                    onValueChange = { title = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
-                    label = { Text(context.getString(R.string.label_chat_title)) },
-                )
-                Button(onClick = { onRename(title.trim().ifBlank { conversation.title }) }, modifier = Modifier.fillMaxWidth()) {
-                    Icon(Icons.Default.Edit, contentDescription = null)
-                    Spacer(Modifier.width(8.dp))
-                    Text(context.getString(R.string.action_save_title))
+                if (conversation.mode != ConversationStore.MODE_SUBAGENT) {
+                    OutlinedTextField(
+                        value = title,
+                        onValueChange = { title = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        label = { Text(context.getString(R.string.label_chat_title)) },
+                    )
+                    Button(onClick = { onRename(title.trim().ifBlank { conversation.title }) }, modifier = Modifier.fillMaxWidth()) {
+                        Icon(Icons.Default.Edit, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text(context.getString(R.string.action_save_title))
+                    }
                 }
                 OutlinedButton(onClick = onPin, modifier = Modifier.fillMaxWidth()) {
                     Icon(Icons.Default.PushPin, contentDescription = null)

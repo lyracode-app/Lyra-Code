@@ -9,6 +9,7 @@ data class SubAgentTaskSeed(
     val expectedOutput: String,
     val capabilityHint: String,
     val preferredAgent: String = "",
+    val reasoningEffort: String = "",
 )
 
 /**
@@ -31,6 +32,7 @@ data class SubAgentTaskRecord(
     val preferredAgent: String = "",
     /** The row's last write, in epoch milliseconds; a resume reports it as the interruption time. */
     val updatedAt: Long = 0L,
+    val reasoningEffort: String = "",
 )
 
 /**
@@ -78,7 +80,7 @@ data class OpenSubAgentBatch(
  * a device only: the repo has no Robolectric, and Android's SQLite is unavailable on the JVM.
  */
 internal object SubAgentTaskSchema {
-    const val DATABASE_VERSION = 14
+    const val DATABASE_VERSION = 15
 
     const val CREATE_TABLE = """
         CREATE TABLE IF NOT EXISTS sub_agent_tasks (
@@ -92,6 +94,7 @@ internal object SubAgentTaskSchema {
             expected_output TEXT NOT NULL DEFAULT '',
             capability_hint TEXT NOT NULL DEFAULT '',
             preferred_agent TEXT NOT NULL DEFAULT '',
+            reasoning_effort TEXT NOT NULL DEFAULT '',
             user_message_id INTEGER NOT NULL DEFAULT 0,
             tool_call_id TEXT NOT NULL DEFAULT '',
             status TEXT NOT NULL,

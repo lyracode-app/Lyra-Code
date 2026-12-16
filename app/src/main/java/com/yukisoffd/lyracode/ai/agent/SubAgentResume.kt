@@ -26,6 +26,7 @@ internal object SubAgentResume {
         val expectedOutput: String = "",
         val capabilityHint: String = "",
         val preferredAgent: String = "",
+        val reasoningEffort: String = "",
     )
 
     sealed interface Action {
@@ -221,6 +222,7 @@ internal object SubAgentResume {
             row.writePaths.map(::normalizePath).sorted() == request.writePaths.map(::normalizePath).sorted() &&
             row.expectedOutput.trim() == request.expectedOutput.trim() &&
             row.capabilityHint.trim() == request.capabilityHint.trim() &&
+            row.reasoningEffort == request.reasoningEffort &&
             row.preferredAgent.trim().lowercase(Locale.US) == request.preferredAgent.trim().lowercase(Locale.US)
 
     private fun normalizePath(path: String): String = path.trim().trimStart('/')
