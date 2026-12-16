@@ -27,6 +27,7 @@ import com.yukisoffd.lyracode.ai.TodoItem
 import com.yukisoffd.lyracode.ai.UserQuestionAnswer
 import com.yukisoffd.lyracode.ai.UserQuestionRequest
 import com.yukisoffd.lyracode.ai.isMediaGenerationModel
+import com.yukisoffd.lyracode.ai.legacySubAgentTaskText
 import com.yukisoffd.lyracode.ai.toRecord
 import com.yukisoffd.lyracode.ai.enrichToolRecords
 import com.yukisoffd.lyracode.chat.pending.PendingAttachment
@@ -396,7 +397,14 @@ class ChatController(
 
     private val deviceConversationUpdateListener: (Long, ChatUpdate) -> Unit = { conversationId, update ->
         scope.launch {
-            if (update.forceReload || update.messageId <= 0L) reloadConversations()
+            if (update.forceReload || update.messageId <= 0L) {
+                reloadConversations()
+                val child = conversations.firstOrNull { it.id == conversationId && it.mode == ConversationStore.MODE_SUBAGENT }
+                if (child != null) {
+                    val parent = child.parentConversationId
+                    childGroups[parent] = (childGroups[parent].orEmpty() + child.id).distinct()
+                }
+            }
             // Progress from a conversation the user has switched away from still belongs to the
             // run that holds the wake lock; the viewer gate below must not hide it.
             renewRunWakeLock()
@@ -414,6 +422,7 @@ class ChatController(
      */
     private val deviceConversationIdleListener: (Long, ConversationIdleOutcome) -> Unit = { conversationId, outcome ->
         scope.launch {
+            childGroups.remove(conversationId)
             // History refresh is unconditional, including when there is no queued input.
             reloadConversations()
             if (activeConversationId.value == conversationId) {
@@ -534,6 +543,37 @@ class ChatController(
     private val todoByConversation = mutableMapOf<Long, MutableList<TodoItem>>()
     /** Recomposes the composer guards when a sub-agent call starts or ends. */
     private val subAgentRunRevision = mutableIntStateOf(0)
+    private val childGroups = mutableStateMapOf<Long, List<Long>>()
+    private val runStatus = mutableMapOf<Long, String>()
+    private var lastMainConversationId = 0L
+
+    fun visibleSubAgents(): List<Conversation> {
+        val ids = childGroups[activeConversationId.value] ?: return emptyList()
+        return ids.mapNotNull { id -> conversations.firstOrNull { it.id == id } }
+    }
+
+    fun returnFromSubAgent() {
+        val child = activeConversation() ?: return
+        if (child.mode != ConversationStore.MODE_SUBAGENT) return
+        val parent = listOf(child.parentConversationId, lastMainConversationId).firstNotNullOfOrNull { id ->
+            conversations.firstOrNull { it.id == id && it.mode == ConversationStore.MODE_NORMAL }
+        }
+        if (parent != null) selectConversation(parent.id) else showTransientNewConversation()
+    }
+
+    private fun onSubAgentUpdate(parent: Long, child: Long, update: ChatUpdate) {
+        scope.launch {
+            if (update.forceReload) {
+                childGroups[parent] = (childGroups[parent].orEmpty() + child).distinct()
+                reloadConversations()
+            }
+            runStatus[child] = update.status
+            if (activeConversationId.value == child) {
+                status.value = update.status
+                applyChatUpdate(update)
+            }
+        }
+    }
 
     init {
         agent.approvalHandler = ::requestToolApproval
@@ -544,7 +584,15 @@ class ChatController(
         agent.fileEditHandler = ::handleAgentFileEdit
         agent.fileMutationHandler = ::handleAgentFileMutation
         agent.fileActivityHandler = ::handleAgentFileActivity
-        agent.subAgentRunStateChanged = { scope.launch { subAgentRunRevision.intValue++ } }
+        agent.subAgentUpdate = ::onSubAgentUpdate
+        agent.subAgentRunStateChanged = { parent ->
+            scope.launch {
+                subAgentRunRevision.intValue++
+                if (!agent.isSubAgentRunning(parent)) {
+                    childGroups.remove(parent)?.forEach { runStatus.remove(it) }
+                }
+            }
+        }
         DeviceTaskCoordinator.addConversationIdleListener(deviceConversationIdleListener)
         DeviceTaskCoordinator.addConversationUpdateListener(deviceConversationUpdateListener)
         // Steers are transient: the store drains them atomically at an agent round boundary.
@@ -651,6 +699,7 @@ class ChatController(
     }
 
     fun selectProfile(profileId: String) {
+        if (activeConversation()?.mode == ConversationStore.MODE_SUBAGENT) return
         val profile = profiles.firstOrNull { it.id == profileId } ?: return
         settings.selectedApiProfileId = profile.id
         activeProfileId.value = profile.id
@@ -662,6 +711,7 @@ class ChatController(
     }
 
     fun selectModel(model: String) {
+        if (activeConversation()?.mode == ConversationStore.MODE_SUBAGENT) return
         activeModel.value = model
         val updated = profiles.map {
             if (it.id == activeProfileId.value) it.copy(
@@ -766,12 +816,21 @@ class ChatController(
     }
 
     fun selectConversation(id: Long) {
+        val previous = activeConversationId.value
+        if (conversations.any { it.id == previous && it.mode == ConversationStore.MODE_NORMAL }) {
+            lastMainConversationId = previous
+        }
         sessionRevision.intValue++
         _messages.value = emptyList()
         updatesDuringLoad.clear()
         contextWindowUsage.value = ContextWindowUsage()
         activeConversationId.value = id
         val conversation = conversationStore.conversation(id)
+        status.value = runStatus[id] ?: when (conversation?.status) {
+            ConversationStore.STATUS_RUNNING -> appContext.getString(R.string.ui_generating)
+            ConversationStore.STATUS_INTERRUPTED -> appContext.getString(R.string.status_interrupted)
+            else -> ""
+        }
         if (conversation != null) {
             transientProjectId = conversation.projectId
             transientWorkspaceUri = conversation.workspaceUri
@@ -785,7 +844,12 @@ class ChatController(
         ensurePendingInputLoaded(id)
     }
 
+    private fun childIsRunning(id: Long) = conversations.any {
+        it.id == id && it.mode == ConversationStore.MODE_SUBAGENT && it.status == ConversationStore.STATUS_RUNNING
+    }
+
     fun deleteConversation(id: Long) {
+        if (childIsRunning(id)) return
         cancelConversationJob(id)
         // Delete the messages first: attachments that only that conversation referenced then
         // become orphans and can be removed with the queue document.
@@ -803,6 +867,7 @@ class ChatController(
     }
 
     fun renameConversation(id: Long, title: String) {
+        if (conversationStore.conversation(id)?.mode == ConversationStore.MODE_SUBAGENT) return
         conversationStore.setConversationMeta(id, title = title)
         reloadConversations()
     }
@@ -826,6 +891,7 @@ class ChatController(
     }
 
     fun persistWorkspaceForActiveSession(uri: Uri): String {
+        if (activeConversation()?.mode == ConversationStore.MODE_SUBAGENT) return workspaceManager.displayName()
         val workspaceUri = workspaceManager.persistWorkspace(uri)
         val conversationId = activeConversationId.value
         val projectId = activeProjectId()
@@ -958,7 +1024,12 @@ class ChatController(
 
     private suspend fun handleAgentFileActivity(activity: AgentFileActivity?) = withContext(Dispatchers.Main) {
         if (activity == null) {
-            editorFileActivity.value = null
+            val visible = editorFileActivity.value ?: return@withContext
+            // Keep feedback visible without delaying file I/O or clearing a newer read.
+            scope.launch {
+                delay(90L)
+                if (editorFileActivity.value === visible) editorFileActivity.value = null
+            }
             return@withContext
         }
         if (editorContextPath.isBlank()) return@withContext
@@ -1243,6 +1314,7 @@ class ChatController(
     }
 
     fun archiveConversation(id: Long) {
+        if (childIsRunning(id)) return
         pendingInput.archive(id)
         conversationStore.setArchived(id, true)
         reloadConversations()
@@ -1264,7 +1336,7 @@ class ChatController(
     }
 
     fun deleteConversations(ids: Collection<Long>) {
-        ids.forEach { id ->
+        ids.filterNot(::childIsRunning).forEach { id ->
             cancelConversationJob(id)
             conversationStore.deleteConversation(id)
             deletePendingInput(id)
@@ -1296,6 +1368,7 @@ class ChatController(
         forcedSkillIds: List<String> = emptyList(),
         workspaceFiles: List<WorkspaceFileReference> = emptyList(),
     ): SendOutcome {
+        if (activeConversation()?.mode == ConversationStore.MODE_SUBAGENT) return SendOutcome.BLOCKED
         val uploads = pendingUploads.toList()
         if (!composerHasSendableContent(text, uploads.size, workspaceFiles.size)) return SendOutcome.BLOCKED
         val activeId = activeConversationId.value
@@ -1471,6 +1544,7 @@ class ChatController(
                 if (activeConversationId.value == conversationId) status.value = text
             },
             onUpdate = { update ->
+                runStatus[conversationId] = update.status
                 // Re-arm the wake lock before the viewer gate: switching to another conversation
                 // must not stop a background run from renewing the lock it holds.
                 renewRunWakeLock()
@@ -1655,6 +1729,7 @@ class ChatController(
         onPersisted: () -> Unit = {},
         onOutcome: (ConversationRunOutcome) -> Unit = {},
     ) {
+        if (conversationStore.conversation(conversationId)?.mode == ConversationStore.MODE_SUBAGENT) return
         val isFirstUserMessage = conversationStore.messages(conversationId).none { it.role == "user" }
         val titleBeforeSend = conversationStore.conversation(conversationId)?.title
         val defaultTitle = appContext.getString(R.string.default_conversation_title)
@@ -1728,6 +1803,7 @@ class ChatController(
     }
 
     fun stopActive() {
+        if (activeConversation()?.mode == ConversationStore.MODE_SUBAGENT) return
         val conversationId = activeConversationId.value.takeIf { it > 0 } ?: return
         // A scoped device task owns the conversation outside the controller's job registry;
         // stop that task instead of only touching controller state.
@@ -1792,6 +1868,7 @@ class ChatController(
     }
 
     fun continueActive() {
+        if (activeConversation()?.mode == ConversationStore.MODE_SUBAGENT) return
         val conversationId = activeConversationId.value.takeIf { it > 0 } ?: return
         if (isConversationBusy(conversationId)) {
             status.value = appContext.getString(R.string.status_message_run_busy)
@@ -1817,6 +1894,7 @@ class ChatController(
             status.value = appContext.getString(R.string.status_continue)
             agent.continueConversation(conversationId, profile, model) {
                 withContext(Dispatchers.Main) {
+                    runStatus[conversationId] = it.status
                     // Progress renews the wake lock whether or not this conversation is on screen.
                     renewRunWakeLock()
                     if (activeConversationId.value == conversationId) {
@@ -1835,6 +1913,7 @@ class ChatController(
     }
 
     fun editAndRegenerateUserMessage(messageId: Long, newContent: String) {
+        if (activeConversation()?.mode == ConversationStore.MODE_SUBAGENT) return
         val conversationId = activeConversationId.value.takeIf { it > 0 } ?: return
         if (isConversationBusy(conversationId)) {
             status.value = appContext.getString(R.string.status_message_run_busy)
@@ -1882,6 +1961,7 @@ class ChatController(
             status.value = appContext.getString(R.string.status_regenerate)
             agent.continueConversation(conversationId, profile, model) {
                 withContext(Dispatchers.Main) {
+                    runStatus[conversationId] = it.status
                     // Progress renews the wake lock whether or not this conversation is on screen.
                     renewRunWakeLock()
                     if (activeConversationId.value == conversationId) {
@@ -2016,9 +2096,9 @@ class ChatController(
 
     fun reloadConversations() {
         conversations.clear()
-        conversations.addAll(conversationStore.conversations(ConversationStore.MODE_NORMAL))
+        conversations.addAll(conversationStore.conversations(ConversationStore.MODE_NORMAL, includeSubAgents = true))
         archivedConversations.clear()
-        archivedConversations.addAll(conversationStore.conversations(ConversationStore.MODE_NORMAL, archived = true))
+        archivedConversations.addAll(conversationStore.conversations(ConversationStore.MODE_NORMAL, includeSubAgents = true, archived = true))
         projects.clear()
         projects.addAll(conversationStore.projects())
         archivedProjects.clear()
@@ -2058,11 +2138,16 @@ class ChatController(
                     messageLoadMutex.withLock {
                         ensureActive()
                         val stored = conversationStore.messages(id)
+                        val child = conversationStore.conversation(id)?.mode == ConversationStore.MODE_SUBAGENT
                         ensureActive()
                         enrichToolRecords(
                             stored.asSequence()
                                 .filterNot { it.role == RUNTIME_CONTEXT_ROLE }
-                                .map { it.toRecord() }
+                                .map { message ->
+                                    val record = message.toRecord()
+                                    if (child && record.role == "user") record.copy(content = legacySubAgentTaskText(record.content))
+                                    else record
+                                }
                                 .toList(),
                         )
                     }
@@ -2128,6 +2213,7 @@ class ChatController(
                 // paths report Cancelled through cancelConversationJob instead.
                 if (jobs[conversationId] === launchedJob) {
                     jobs.remove(conversationId)
+                    runStatus.remove(conversationId)
                     conversationOperations.remove(conversationId)
                     val outcomeCallback = jobOutcomes.remove(conversationId)
                     val status = runCatching { conversationStore.conversation(conversationId)?.status }.getOrNull()
@@ -2147,6 +2233,7 @@ class ChatController(
 
     private fun cancelConversationJob(conversationId: Long) {
         val job = jobs.remove(conversationId) ?: return
+        runStatus.remove(conversationId)
         val outcomeCallback = jobOutcomes.remove(conversationId)
         conversationOperations.remove(conversationId)
         job.cancel()
@@ -2159,7 +2246,7 @@ class ChatController(
     fun isActiveConversationRunning(): Boolean = isActiveConversationBusy()
 
     /** Unified busy predicate shared by controller actions, the screen, and the web bridge. */
-    private fun isConversationBusy(conversationId: Long): Boolean = conversationBusy(
+    private fun isConversationBusy(conversationId: Long): Boolean = childIsRunning(conversationId) || conversationBusy(
         conversationId = conversationId,
         operationActive = conversationOperations.containsKey(conversationId),
         scopedDeviceRunning = scopedDeviceRunning,
@@ -2168,7 +2255,7 @@ class ChatController(
     /** True while any owner runs the visible conversation, including a scoped device task. */
     fun isActiveConversationBusy(): Boolean = isConversationBusy(activeConversationId.value)
 
-    fun canContinueActive(): Boolean = !isActiveConversationBusy() &&
+    fun canContinueActive(): Boolean = !isActiveConversationBusy() && activeConversation()?.mode != ConversationStore.MODE_SUBAGENT &&
         activeConversation()?.status == ConversationStore.STATUS_INTERRUPTED
 
     fun isActiveConversationGenerating(): Boolean =
@@ -2358,8 +2445,6 @@ class ChatController(
         conversationStore.conversations(archived = null)
             .filter { it.status == ConversationStore.STATUS_RUNNING && !scopedDeviceRunning(it.id) }
             .forEach { conversationStore.setConversationMeta(it.id, status = ConversationStore.STATUS_INTERRUPTED) }
-        // A child conversation is hidden from the conversation list but still shown inside its
-        // parent's batch. Without this it reads as running forever after the process died.
         conversationStore.conversations(mode = ConversationStore.MODE_SUBAGENT, archived = null)
             .filter { it.status == ConversationStore.STATUS_RUNNING }
             .forEach { conversationStore.setConversationMeta(it.id, status = ConversationStore.STATUS_INTERRUPTED) }

@@ -183,7 +183,7 @@
     <string name="label_reasoning">Reasoning depth</string>
     <string name="label_sub_agent_orchestration">Sub-agent orchestration</string>
     <string name="subtitle_sub_agent_orchestration">Allow the main model to delegate complex work</string>
-    <string name="subtitle_sub_agent_no_models">Add and enable a sub-agent model in Settings first</string>
+    <string name="subtitle_sub_agent_no_models">Use the current conversation model by default</string>
     <string name="reasoning_low">Low</string>
     <string name="reasoning_medium">Medium</string>
     <string name="reasoning_high">High</string>
@@ -1212,7 +1212,7 @@
     <string name="notice_auth_key_risk">Auth Key Risk</string>
     <string name="label_save_and_enable">Save And Enable</string>
     <string name="title_sub_agent_orchestration">Sub-agent orchestration</string>
-    <string name="sub_agent_settings_desc">When enabled, the main model can call run_sub_agents for complex tasks and delegate independent work to enabled sub-agent models. Sub-agent chats stay out of normal history and return only final results.</string>
+    <string name="sub_agent_settings_desc">The main model can delegate independent tasks and choose the reasoning effort for each. Open sub-agent chats from the running status or conversation history.</string>
     <string name="label_sub_agent_models">Sub-agent models</string>
     <string name="label_sub_agent_max_tasks">Max tasks per batch</string>
     <string name="label_sub_agent_max_concurrency">Max concurrent sub-agents</string>
@@ -1221,7 +1221,7 @@
     <string name="action_increase">Increase</string>
     <string name="label_sub_agent_default_name">Sub-agent model</string>
     <string name="sub_agent_default_desc">Good at code review, bug checks, source verification, or independent solution analysis.</string>
-    <string name="sub_agent_empty_hint">No sub-agent models yet. Choose a model from existing model services and describe what it is good at.</string>
+    <string name="sub_agent_empty_hint">When no dedicated model is enabled, sub-agents use the current conversation model.</string>
     <string name="notice_sub_agent_deleted">Sub-agent deleted</string>
     <string name="notice_sub_agent_saved">Sub-agent saved</string>
     <string name="title_delete_sub_agent">Delete sub-agent model</string>
@@ -1693,7 +1693,7 @@
     <string name="ui_sent">Sent</string>
     <string name="ui_generating">Generating</string>
     <string name="ui_cache_hit">Cache hit</string>
-    <string name="deepseek_cache_hit_rate">%1$.1f%%</string>
+    <string name="deepseek_cache_hit_rate">Cache hit %1$.1f%%</string>
     <string name="ui_model_completed">Model completed</string>
     <string name="ui_tool_complete">Tool complete: </string>
     <string name="ui_request_interrupted_after_1_s_automatic_retries_this_turn">Request interrupted after %1$s automatic retries. This turn\'s reasoning and response have been preserved; switch models or continue the task after the API recovers.</string>

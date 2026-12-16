@@ -178,6 +178,7 @@ class ManualControlForegroundService : Service() {
             stopSelf()
             return
         }
+        if (lastRenderedState?.sessionId != state.sessionId) pickerSelection = null
         lastRenderedState = state
         val hud = taskHud ?: TaskHudController(
             context = applicationContext,
@@ -212,6 +213,7 @@ class ManualControlForegroundService : Service() {
                 sendControlCommand(ManualControlCommandService.APPROVAL, ManualControlOverlayProtocol.COMMAND_APPROVAL, requestId = id, input = if (approved) "approve" else "reject")
             },
             onConfigure = { payload ->
+                if (payload != "{}") pickerSelection = payload
                 sendControlCommand(ManualControlCommandService.CONFIGURE, ManualControlOverlayProtocol.COMMAND_CONFIGURE, input = payload)
             },
             onClearContext = {
@@ -234,6 +236,10 @@ class ManualControlForegroundService : Service() {
         }.getOrDefault(false)
     }
 
+    // The configuration and submit commands may travel by different IPC transports.
+    // Include the explicit picker choice on submit so it cannot race a late configure.
+    private var pickerSelection: String? = null
+
     private fun sendControlCommand(
         what: Int,
         fallbackCommand: String,
@@ -244,8 +250,10 @@ class ManualControlForegroundService : Service() {
         requestId: String? = null,
     ) {
         val sentAt = SystemClock.elapsedRealtime()
+        val selection = pickerSelection.takeIf { what == ManualControlCommandService.SUBMIT }
         val message = Message.obtain(null, what).apply {
             data = Bundle().apply {
+                putString(ManualControlOverlayProtocol.EXTRA_MODEL_SELECTION, selection)
                 putString(ManualControlOverlayProtocol.EXTRA_HANDLE, handle)
                 putString(ManualControlOverlayProtocol.EXTRA_ACTION, action?.name)
                 putString(ManualControlOverlayProtocol.EXTRA_INPUT, input?.take(2000))
@@ -261,7 +269,7 @@ class ManualControlForegroundService : Service() {
         }.getOrDefault(false)
         if (!delivered) {
             Log.w(LOG_TAG, "command_channel_fallback what=$what")
-            ManualControlOverlayProtocol.sendCommand(applicationContext, fallbackCommand, handle, action, input, snapshotId, requestId)
+            ManualControlOverlayProtocol.sendCommand(applicationContext, fallbackCommand, handle, action, input, snapshotId, requestId, selection)
         }
     }
 

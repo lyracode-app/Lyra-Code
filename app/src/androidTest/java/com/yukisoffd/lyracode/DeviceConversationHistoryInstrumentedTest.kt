@@ -172,6 +172,79 @@ class DeviceConversationHistoryInstrumentedTest {
         }
     }
 
+    @Test fun childViewerTracksLiveCallsAndReturnsToItsParent() {
+        val settings = AppSettings(context)
+        val profiles = settings.profiles()
+        val selected = settings.selectedApiProfileId
+        val agents = settings.subAgents()
+        val enabled = settings.subAgentOrchestrationEnabled
+        val pure = settings.purePromptMode
+        val toolEnabled = "run_sub_agents" !in settings.disabledTools()
+        val received = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val task = "Collect the current time and report it to the main conversation"
+        val calls = response("", "child reasoning", "first", "get_current_time")
+        calls.getJSONArray("tool_calls").put(JSONObject(calls.getJSONArray("tool_calls").getJSONObject(0).toString())
+            .put("index", 1).put("id", "second"))
+        ModelFixture(listOf(calls, response("child done", "")), received, release).use { server ->
+            ConversationStore(context, inMemory = true).use { store ->
+                val profile = profile(server, "child-viewer")
+                val parent = store.createConversation(profile.id, profile.selectedModel)
+                store.addMessage(parent, "user", "delegate")
+                val agent = DeviceAgentFactory.create(context, settings, store)
+                lateinit var controller: ChatController
+                instrumentation.runOnMainSync {
+                    controller = ChatController(context, settings, store, UploadedFileManager(context), WorkspaceManager(context, settings), agent)
+                    controller.selectConversation(parent)
+                }
+                try {
+                    settings.saveProfiles(profiles + profile, profile.id)
+                    settings.saveSubAgents(emptyList())
+                    settings.subAgentOrchestrationEnabled = true
+                    settings.purePromptMode = false
+                    settings.setToolEnabled("run_sub_agents", true)
+                    val args = JSONObject().put("tasks", JSONArray().put(JSONObject()
+                        .put("task", task).put("read_only", true).put("write_paths", JSONArray())))
+                    val worker = thread { runBlocking { agent.executeFloatingTool(parent, "run_sub_agents", args) } }
+                    assertTrue(received.await(20, TimeUnit.SECONDS))
+                    var child = 0L
+                    instrumentation.runOnMainSync {
+                        child = controller.visibleSubAgents().single().id
+                        controller.selectConversation(child)
+                        assertTrue(controller.isActiveConversationRunning())
+                        assertEquals(task, controller.activeConversation()?.title)
+                        assertEquals(SendOutcome.BLOCKED, controller.send("forbidden"))
+                    }
+                    release.countDown()
+                    worker.join(20_000)
+                    assertFalse(worker.isAlive)
+                    var records = emptyList<ChatRecord>()
+                    await {
+                        instrumentation.runOnMainSync { records = controller.messages.value }
+                        records.lastOrNull()?.content == "child done"
+                    }
+                    assertTrue(records.any { it.thinking == "child reasoning" })
+                    assertEquals(listOf("first", "second"), store.messages(child).filter { it.role == "tool" }.map { it.toolCallId })
+                    assertEquals(2, server.requests.size)
+                    instrumentation.runOnMainSync {
+                        assertFalse(controller.isActiveConversationRunning())
+                        controller.returnFromSubAgent()
+                        assertEquals(parent, controller.activeConversationId.value)
+                        assertTrue(controller.conversations.any { it.id == child })
+                    }
+                } finally {
+                    release.countDown()
+                    instrumentation.runOnMainSync { controller.close() }
+                    settings.saveProfiles(profiles, selected)
+                    settings.saveSubAgents(agents)
+                    settings.subAgentOrchestrationEnabled = enabled
+                    settings.purePromptMode = pure
+                    settings.setToolEnabled("run_sub_agents", toolEnabled)
+                }
+            }
+        }
+    }
+
     private fun await(condition: () -> Boolean) {
         val deadline = android.os.SystemClock.elapsedRealtime() + 30_000
         while (!condition() && android.os.SystemClock.elapsedRealtime() < deadline) Thread.sleep(50)

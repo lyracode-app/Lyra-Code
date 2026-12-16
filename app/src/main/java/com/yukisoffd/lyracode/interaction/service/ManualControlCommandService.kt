@@ -64,6 +64,7 @@ class ManualControlCommandService : Service() {
             STOP -> ManualControlController.stop()
             SUBMIT -> com.yukisoffd.lyracode.interaction.session.DeviceTaskCoordinator.submit(
                 applicationContext, message.data.getString(ManualControlOverlayProtocol.EXTRA_INPUT).orEmpty(),
+                message.data.getString(ManualControlOverlayProtocol.EXTRA_MODEL_SELECTION),
             )
             APPROVAL -> com.yukisoffd.lyracode.interaction.session.DeviceApprovalBroker.respond(
                 message.data.getString(ManualControlOverlayProtocol.EXTRA_REQUEST_ID).orEmpty(),

@@ -1,5 +1,6 @@
 package com.yukisoffd.lyracode.ai
 
+import com.yukisoffd.lyracode.data.AppSettings
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -15,6 +16,9 @@ internal fun buildSubAgentFunction(maxTasks: Int): JSONObject {
         .put("capability_hint", JSONObject().put("type", "string").put("description", "Optional specialization hint used for automatic agent selection."))
         .put("expected_output", JSONObject().put("type", "string").put("description", "Evidence and result shape the parent needs for verification."))
         .put("sub_agent_id", JSONObject().put("type", "string").put("description", "Optional exact enabled sub-agent id. Omit for automatic selection."))
+        .put("reasoning_effort", JSONObject().put("type", "string")
+            .put("enum", JSONArray(AppSettings.reasoningDepthValues))
+            .put("description", "Optional reasoning effort for this task on supported models. Omit to inherit the conversation setting."))
         .put("read_only", JSONObject().put("type", "boolean").put("description", "True when the task must not mutate workspace state."))
         .put(
             "write_paths",
@@ -63,4 +67,13 @@ internal fun buildSubAgentFunction(maxTasks: Int): JSONObject {
                         .put("additionalProperties", false),
                 ),
         )
+}
+
+/** Older child histories stored the internal assignment envelope in the user bubble. */
+internal fun legacySubAgentTaskText(content: String): String {
+    val marker = "LYRA_SUB_AGENT_TASK_JSON_V2\n"
+    if (!content.startsWith(marker)) return content
+    return runCatching {
+        (JSONObject(content.substring(marker.length)).opt("task") as? String)?.takeIf(String::isNotBlank)
+    }.getOrNull() ?: content
 }

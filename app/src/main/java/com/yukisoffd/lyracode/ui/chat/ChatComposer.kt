@@ -940,8 +940,7 @@ internal fun AttachmentActionBottomSheet(
                                 } else {
                                     stringResource(R.string.subtitle_sub_agent_no_models)
                                 },
-                                checked = settings.subAgentOrchestrationEnabled && hasSubAgents,
-                                enabled = hasSubAgents,
+                                checked = settings.subAgentOrchestrationEnabled,
                                 onCheckedChange = { enabled ->
                                     settings.subAgentOrchestrationEnabled = enabled
                                     controller.settingsRevision.intValue++

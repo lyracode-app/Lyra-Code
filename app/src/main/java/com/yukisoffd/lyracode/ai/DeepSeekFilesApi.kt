@@ -254,3 +254,24 @@ private const val FILE_EXPIRY_SECONDS = 30L * 24L * 60L * 60L
 private const val FILE_EXPIRY_SAFETY_MILLIS = 60L * 60L * 1000L
 private const val PREFERENCES_NAME = "deepseek_files_api_cache"
 private const val LOG_TAG = "DeepSeekFilesApi"
+
+/** Harness rejects unrelated betas. Only actual message blocks opt into extensions. */
+internal fun harnessMessageBeta(messages: JSONArray): String? {
+    var files = false
+    var changes = false
+    fun inspect(parts: JSONArray) {
+        for (i in 0 until parts.length()) {
+            val block = parts.optJSONObject(i) ?: continue
+            when (block.optString("type")) {
+                "image", "document" -> if (!block.optJSONObject("source")?.optString("file_id").isNullOrBlank()) files = true
+                "tool_addition", "tool_removal" -> changes = true
+                "tool_result" -> block.optJSONArray("content")?.let(::inspect)
+            }
+        }
+    }
+    for (i in 0 until messages.length()) messages.optJSONObject(i)?.optJSONArray("content")?.let(::inspect)
+    return listOfNotNull(
+        DeepSeekHarnessProtocol.FILES_BETA.takeIf { files },
+        "mid-conversation-tool-changes-2026-07-01".takeIf { changes },
+    ).joinToString(",").ifEmpty { null }
+}

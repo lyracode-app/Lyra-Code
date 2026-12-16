@@ -6,6 +6,7 @@ import android.content.Context
 import android.net.Uri
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
+import com.yukisoffd.lyracode.data.ConversationStore
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
@@ -257,6 +258,7 @@ internal fun LyraCodeApp(
         controller.workspaceDisplayPath()
     }.orEmpty().ifBlank { workspaceLabel }
     val activeConversation = controller.conversations.firstOrNull { it.id == activeConversationId }
+    val isSubAgent = activeConversation?.mode == ConversationStore.MODE_SUBAGENT
     val conversationTitle = activeConversation?.title.orEmpty().ifBlank { context.getString(R.string.title_new_chat) }
     val activeProfile = controller.profiles.firstOrNull { it.id == controller.activeProfileId.value }
     val activeModelName = controller.activeModel.value.ifBlank {
@@ -326,6 +328,7 @@ internal fun LyraCodeApp(
     BackHandler(enabled = windowPage == null && safeSelectedPage != PAGE_CHAT && safeSelectedPage != PAGE_FILES && !drawerState.isOpen) {
         returnToChat()
     }
+    BackHandler(enabled = isSubAgent && isChatPage && !drawerVisible, onBack = controller::returnFromSubAgent)
     BackHandler(enabled = drawerVisible, onBack = ::closeDrawer)
     BackHandler(enabled = conversationDetailsExpanded && isChatPage && !drawerVisible) {
         conversationDetailsExpanded = false
@@ -466,7 +469,14 @@ internal fun LyraCodeApp(
                 }
             },
             actions = {
-                if (page == PAGE_CHAT) {
+                if (page == PAGE_CHAT && isSubAgent) {
+                    IconButton(onClick = {
+                        conversationDetailsExpanded = false
+                        controller.returnFromSubAgent()
+                    }) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = uiText(R.string.cd_back))
+                    }
+                } else if (page == PAGE_CHAT) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         IconButton(onClick = { treeLauncher() }) {
                             PlusBadgeIcon(

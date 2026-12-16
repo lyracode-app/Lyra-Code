@@ -10,6 +10,13 @@ import org.junit.Test
 
 class SubAgentResumeTest {
     @Test
+    fun `a different reasoning effort cannot reuse an old answer`() {
+        val stored = row(0, "research", child = 300, status = SubAgentTaskStatus.COMPLETED).copy(reasoningEffort = "low")
+        val task = SubAgentResume.RequestedTask(0, "research", true, reasoningEffort = "high")
+        assertNull(SubAgentResume.plan("batch", 1, 1, listOf(stored), listOf(task), setOf(300L)))
+    }
+
+    @Test
     fun `a completed task is reused only for the same explicit agent`() {
         val stored = listOf(row(0, "research", child = 300, status = SubAgentTaskStatus.COMPLETED).copy(preferredAgent = "agent-a"))
         fun plan(agent: String) = SubAgentResume.plan(

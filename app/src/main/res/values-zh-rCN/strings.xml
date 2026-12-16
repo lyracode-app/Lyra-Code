@@ -184,7 +184,7 @@
     <string name="label_reasoning">推理深度</string>
     <string name="label_sub_agent_orchestration">子代理编排</string>
     <string name="subtitle_sub_agent_orchestration">复杂任务允许主模型分派独立子代理</string>
-    <string name="subtitle_sub_agent_no_models">请先在设置中添加并启用子代理模型</string>
+    <string name="subtitle_sub_agent_no_models">默认使用当前会话的模型</string>
     <string name="reasoning_low">低</string>
     <string name="reasoning_medium">中</string>
     <string name="reasoning_high">高</string>
@@ -1278,7 +1278,7 @@
 
     <!-- Sub Agents -->
     <string name="title_sub_agent_orchestration">子代理编排</string>
-    <string name="sub_agent_settings_desc">开启后，主模型可在复杂任务中调用 run_sub_agents，将独立子任务交给已启用的子代理模型执行。子代理对话不进入普通历史，只把最终结果返回主模型。</string>
+    <string name="sub_agent_settings_desc">主模型可委派独立任务并指定推理档位。可从运行状态或历史会话查看子代理对话。</string>
     <string name="label_sub_agent_models">子代理模型</string>
     <string name="label_sub_agent_max_tasks">每批最大任务数</string>
     <string name="label_sub_agent_max_concurrency">最大并发子代理数</string>
@@ -1287,7 +1287,7 @@
     <string name="action_increase">增加</string>
     <string name="label_sub_agent_default_name">子代理模型</string>
     <string name="sub_agent_default_desc">擅长代码审查、Bug 检查、资料核验或独立方案分析。</string>
-    <string name="sub_agent_empty_hint">暂无子代理模型。请从已添加的模型服务中选择模型，并填写它擅长的任务说明。</string>
+    <string name="sub_agent_empty_hint">未启用专用子代理模型时，子代理使用当前会话的模型。</string>
     <string name="notice_sub_agent_deleted">子代理已删除</string>
     <string name="notice_sub_agent_saved">子代理已保存</string>
     <string name="title_delete_sub_agent">删除子代理模型</string>
@@ -1776,7 +1776,7 @@
     <string name="ui_sent">已发送</string>
     <string name="ui_generating">输出中</string>
     <string name="ui_cache_hit">缓存命中</string>
-    <string name="deepseek_cache_hit_rate">%1$.1f%%</string>
+    <string name="deepseek_cache_hit_rate">缓存命中 %1$.1f%%</string>
     <string name="ui_model_completed">模型完成</string>
     <string name="ui_tool_complete">工具完成：</string>
     <string name="ui_request_interrupted_after_1_s_automatic_retries_this_turn">请求中断：已自动重试 %1$s 次，仍无法继续。已保留本轮已输出的思维链和正文；可切换模型，或待 API 恢复后继续任务。</string>

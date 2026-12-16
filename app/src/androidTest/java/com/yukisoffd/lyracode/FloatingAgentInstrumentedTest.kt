@@ -102,8 +102,8 @@ class FloatingAgentInstrumentedTest {
             settings.saveProfiles(profiles + profile, profile.id)
             settings.deviceInteractionExperimentalEnabled = false; settings.purePromptMode = false
             ManualControlController.start()
-            fun send(text: String) {
-                DeviceTaskCoordinator.submit(context, text)
+            fun send(text: String, choice: String? = null) {
+                DeviceTaskCoordinator.submit(context, text, choice)
                 val until = android.os.SystemClock.elapsedRealtime() + 30000
                 while (ManualControlController.state.value.chat.running && android.os.SystemClock.elapsedRealtime() < until) Thread.sleep(50)
                 assertEquals("已完成", ManualControlController.state.value.chat.status)
@@ -129,7 +129,11 @@ class FloatingAgentInstrumentedTest {
             assertTrue(names.containsAll(listOf("list_directory", "list_installed_apps", "device_observe", "ask_user")))
             settings.purePromptMode = true
             DeviceTaskCoordinator.clearContext()
-            send(prefix + "new")
+            // Simulate submit overtaking the separate picker command across IPC.
+            val choice = JSONObject().put("profile", profile.id).put("model", "local-test").toString()
+            send(prefix + "new", choice)
+            assertEquals("local-test", requests.last().getString("model"))
+            assertEquals("local-test", ManualControlController.state.value.chat.modelLabel)
             assertEquals(2, store.conversations().count { it.title.contains(prefix) })
             assertFalse(requests.last().has("tools"))
         } finally {

@@ -142,7 +142,11 @@ internal object DeviceTaskCoordinator {
             })
         }
         val uri = floatingWorkspace ?: settings.workspaceUri
-        val workspaceName = uri?.takeIf { it.isNotBlank() }?.let { androidx.documentfile.provider.DocumentFile.fromTreeUri(context, android.net.Uri.parse(it))?.name }
+        val workspaceName = uri?.takeIf { it.isNotBlank() }?.let {
+            val parsed = android.net.Uri.parse(it)
+            if (parsed.scheme == com.yukisoffd.lyracode.workspace.ProotWorkspace.SCHEME) parsed.lastPathSegment
+            else runCatching { androidx.documentfile.provider.DocumentFile.fromTreeUri(context, parsed)?.name }.getOrNull()
+        }
         ManualControlController.updateChat(state.chat.copy(modelLabel = floatingModel ?: profile.selectedModel,
             providerLabel = "${profile.name} · ${floatingModel ?: profile.selectedModel}",
             workspaceLabel = workspaceName.orEmpty(), configurationOptions = options.toString(), pureMode = settings.purePromptMode))
@@ -150,7 +154,7 @@ internal object DeviceTaskCoordinator {
     @Volatile private var activeAgent: com.yukisoffd.lyracode.ai.OpenAiAgent? = null
 
     @Synchronized
-    fun submit(context: Context, rawInput: String) {
+    fun submit(context: Context, rawInput: String, modelSelection: String? = null) {
         if (DeviceQuestionBroker.answer(rawInput.trim())) return
         val current = ManualControlController.state.value
         if (!current.isActive() || job?.isCompleted == false || current.chat.running) return
@@ -164,8 +168,18 @@ internal object DeviceTaskCoordinator {
         val app = context.applicationContext
         val settings = AppSettings(app)
         val target = current.targetPackage
-        val selected = settings.profiles().firstOrNull { it.id == floatingProfileId } ?: settings.selectedProfile()
-        val profile = selected.copy(selectedModel = floatingModel?.takeIf { selected.id == floatingProfileId && it in (selected.enabledModels + selected.selectedModel) } ?: selected.selectedModel)
+        val choice = modelSelection?.let { runCatching { org.json.JSONObject(it) }.getOrNull() }
+        val profileId = choice?.optString("profile") ?: floatingProfileId
+        val model = choice?.optString("model") ?: floatingModel
+        val selected = settings.profiles().firstOrNull { it.id == profileId }
+        val profile = if (selected != null && !model.isNullOrBlank() && model in (selected.enabledModels + selected.selectedModel)) {
+            floatingProfileId = selected.id
+            floatingModel = model
+            selected.copy(selectedModel = model)
+        } else if (modelSelection != null) {
+            ManualControlController.updateChat(current.chat.copy(status = app.getString(com.yukisoffd.lyracode.R.string.floating_no_models)))
+            return
+        } else settings.selectedProfile()
         val token = ++generation
         val expiry = current.activeUntilEpochMillis
         val sessionId = current.sessionId
@@ -229,6 +243,7 @@ internal object DeviceTaskCoordinator {
                 )
                 val agent = DeviceAgentFactory.create(app, settings, taskStore, floatingWorkspace ?: settings.workspaceUri)
                 agent.scopedTools = provider
+                agent.subAgentUpdate = { _, child, update -> publishUpdate(token, child, update) }
                 agent.userQuestionHandler = { request ->
                     DeviceQuestionBroker.ask(request, app.getString(com.yukisoffd.lyracode.R.string.ask_user_recommended))
                 }

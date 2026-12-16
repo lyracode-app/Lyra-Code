@@ -100,7 +100,7 @@ internal fun customizedModelBody(source: JSONObject, config: ModelRequestCustomi
         listOf("messages", "input", "contents").forEach(::stripMessages)
     }
     // Pure mode remains a hard guarantee even when a stored customization contains tool fields.
-    if (pureMode) listOf("tools", "tool_choice", "functions", "function_call").forEach(result::remove)
+    if (pureMode) listOf("tools", "tool_choice", "parallel_tool_calls", "functions", "function_call").forEach(result::remove)
     return result
 }
 

@@ -3,7 +3,6 @@ package com.yukisoffd.lyracode.ai
 import com.yukisoffd.lyracode.workspace.GlobalFileManager
 import com.yukisoffd.lyracode.workspace.NativeFileManager
 import com.yukisoffd.lyracode.workspace.WorkspaceFile
-import kotlinx.coroutines.delay
 import org.json.JSONObject
 
 internal class AgentFileToolHandler(
@@ -179,7 +178,6 @@ internal class AgentFileToolHandler(
     ): T {
         onFileActivity(AgentFileActivity(path, globalStorage, operation, content))
         return try {
-            delay(90L)
             block()
         } finally {
             onFileActivity(null)

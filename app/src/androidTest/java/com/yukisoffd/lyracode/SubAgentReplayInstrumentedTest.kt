@@ -120,6 +120,64 @@ class SubAgentReplayInstrumentedTest {
         assertEquals(ConversationStore.STATUS_IDLE, store.conversation(parent)?.status)
     }
 
+    @Test fun childInheritsSessionAndPersistsItsOwnEffortAndParent() = withFixture { settings, store, profile, provider ->
+        settings.saveSubAgents(emptyList())
+        val parent = store.createConversation(profile.id, "session-model", workspaceUri = "", projectId = 42L)
+        store.addMessage(parent, "user", "delegate")
+        val agent = DeviceAgentFactory.create(context, settings, store, workspaceUri = null)
+        val prior = settings.reasoningDepth
+        val args = arguments()
+        args.getJSONArray("tasks").getJSONObject(0).put("reasoning_effort", "high").remove("sub_agent_id")
+        val seen = mutableListOf<Long>()
+        agent.subAgentUpdate = { _, child, _ -> seen.add(child) }
+        val output = runBlocking { withTimeout(15_000) { agent.executeFloatingTool(parent, "run_sub_agents", args) } }
+        payload(output)
+        val request = provider.requests.single()
+        assertEquals("session-model", request.getString("model"))
+        assertEquals("high", request.getString("reasoning_effort"))
+        assertEquals(prior, settings.reasoningDepth)
+        val child = store.conversations(ConversationStore.MODE_NORMAL, includeSubAgents = true)
+            .single { it.mode == ConversationStore.MODE_SUBAGENT }
+        assertEquals(task, child.title)
+        assertEquals(parent, child.parentConversationId)
+        assertEquals(42L, child.projectId)
+        assertEquals("high", store.openSubAgentBatch(parent)!!.tasks.single().reasoningEffort)
+        assertEquals(listOf(child.id), seen.distinct())
+        assertEquals("parent-done", store.messages(child.id).last().content)
+    }
+
+    @Test fun repeatedChildRequestsHaveStablePrefixAndPersistMessagesCacheUsage() = withFixture { settings, store, profile, provider ->
+        val anthropic = profile.copy(
+            apiFormat = ApiProfile.API_FORMAT_ANTHROPIC, chatPath = ApiProfile.DEFAULT_ANTHROPIC_CHAT_PATH,
+            gzipRequestBodies = false, presetId = "deepseek", selectedModel = "deepseek-flash",
+        )
+        settings.saveProfiles(listOf(anthropic), profile.id)
+        settings.saveSubAgents(emptyList())
+        val parent = store.createConversation(profile.id, anthropic.selectedModel)
+        store.addMessage(parent, "user", "delegate")
+        val agent = DeviceAgentFactory.create(context, settings, store, workspaceUri = null)
+        val args = arguments()
+        args.getJSONArray("tasks").getJSONObject(0).put("expected_output", "brief report")
+        args.getJSONArray("tasks").put(JSONObject(args.getJSONArray("tasks").getJSONObject(0).toString()).put("task", "another review"))
+        payload(runBlocking { withTimeout(30_000) { agent.executeFloatingTool(parent, "run_sub_agents", args) } })
+        assertEquals(2, provider.requests.size)
+        val prefixes = provider.requests.map { request ->
+            val messages = request.getJSONArray("messages")
+            assertEquals(2, messages.length())
+            assertTrue(messages.getJSONObject(0).toString().contains("brief report"))
+            assertFalse(messages.toString().contains("LYRA_SUB_AGENT_TASK_JSON"))
+            listOf(request.getString("system"), request.getJSONArray("tools").toString(), messages.getJSONObject(0).toString())
+        }
+        assertEquals(prefixes[0], prefixes[1])
+        val children = store.conversations(mode = ConversationStore.MODE_SUBAGENT)
+        assertEquals(2, children.size)
+        for (child in children) {
+            val rows = store.messages(child.id)
+            assertEquals(child.title, rows.single { it.role == "user" }.content)
+            assertEquals(80.0, rows.last().deepSeekCacheHitRate)
+        }
+    }
+
     private class ParentProvider : AutoCloseable {
         private val server = ServerSocket(0, 10, InetAddress.getByName("127.0.0.1"))
         val port get() = server.localPort
@@ -136,7 +194,17 @@ class SubAgentReplayInstrumentedTest {
                         val body = JSONObject(WebAccessHttp.readBody(input, header.length).toString(Charsets.UTF_8))
                         requests += body
                         val output = it.getOutputStream()
-                        if (body.optBoolean("stream")) {
+                        if (body.has("max_tokens") && body.optString("model") == "deepseek-flash") {
+                            WebAccessHttp.eventHeaders(output)
+                            val events = listOf(
+                                """{"type":"message_start","message":{"usage":{"input_tokens":12,"cache_creation_input_tokens":8}}}""",
+                                """{"type":"content_block_start","index":0,"content_block":{"type":"text","text":"done"}}""",
+                                """{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"cache_read_input_tokens":80,"output_tokens":1}}""",
+                                """{"type":"message_stop"}""",
+                            )
+                            events.forEach { event -> output.write("data: $event\n\n".toByteArray()) }
+                            output.flush()
+                        } else if (body.optBoolean("stream")) {
                             WebAccessHttp.eventHeaders(output)
                             output.write("data: {\"choices\":[{\"delta\":{\"content\":\"parent-done\"}}]}\n\ndata: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n".toByteArray())
                             output.flush()

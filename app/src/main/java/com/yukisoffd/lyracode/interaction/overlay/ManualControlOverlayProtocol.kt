@@ -34,6 +34,7 @@ internal object ManualControlOverlayProtocol {
     const val COMMAND_APPROVAL = "com.yukisoffd.lyracode.command.DEVICE_APPROVAL"
     const val COMMAND_CLEAR_CONTEXT = "com.yukisoffd.lyracode.command.CLEAR_DEVICE_CONTEXT"
     const val COMMAND_PAUSE = "com.yukisoffd.lyracode.command.PAUSE_DEVICE_TASK"
+    const val EXTRA_MODEL_SELECTION = "floating_model_selection"
     const val EXTRA_INPUT = "task_input"
     const val EXTRA_REQUEST_ID = "confirmation_request_id"
     const val EXTRA_SNAPSHOT_ID = "confirmation_snapshot_id"
@@ -180,12 +181,14 @@ internal object ManualControlOverlayProtocol {
         input: String? = null,
         snapshotId: String? = null,
         requestId: String? = null,
+        modelSelection: String? = null,
     ) {
         context.sendBroadcast(
             Intent(context, ManualControlActionReceiver::class.java)
                 .setAction(command)
                 .putExtra(EXTRA_HANDLE, handle)
                 .putExtra(EXTRA_ACTION, action?.name)
+                .putExtra(EXTRA_MODEL_SELECTION, modelSelection)
                 .putExtra(EXTRA_INPUT, input?.take(2000))
                 .putExtra(EXTRA_SNAPSHOT_ID, snapshotId)
                 .putExtra(EXTRA_REQUEST_ID, requestId)

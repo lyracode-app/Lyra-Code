@@ -38,6 +38,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.ime
@@ -448,6 +450,7 @@ internal fun ChatScreen(
         if (navigationRevealToken == token) navigationVisible = false
     }
     val conversation = controller.activeConversation()
+    val isSubAgent = conversation?.mode == ConversationStore.MODE_SUBAGENT
     val widgetHost = remember(conversation?.id, conversation?.workspaceUri, controller) {
         conversation?.let { chat ->
             WidgetHost(
@@ -457,11 +460,11 @@ internal fun ChatScreen(
         }
     }
     val isInterrupted = conversation?.status == ConversationStore.STATUS_INTERRUPTED
-    val showInterruptedAction = showContinueConversation(isInterrupted, runActiveForComposer, messageSnapshot.isNotEmpty())
+    val showInterruptedAction = !isSubAgent && showContinueConversation(isInterrupted, runActiveForComposer, messageSnapshot.isNotEmpty())
     // This is the declarative index of the final anchor, independent of the
     // previous LazyColumn measurement kept in listState.layoutInfo.
     val bottomAnchorIndex = renderItems.size + if (showInterruptedAction) 1 else 0
-    if (contextInfoOpen) {
+    if (!isSubAgent && contextInfoOpen) {
         ContextWindowInfoDialog(
             controller = controller,
             settings = settings,
@@ -505,7 +508,7 @@ internal fun ChatScreen(
             },
         )
     }
-    if (attachmentMenuOpen) {
+    if (!isSubAgent && attachmentMenuOpen) {
         AttachmentActionBottomSheet(
             controller = controller,
             settings = settings,
@@ -698,8 +701,8 @@ internal fun ChatScreen(
                             widgetHost = widgetHost,
                             streamingAnimationMode = settings.streamingAnimationMode,
                             isStreaming = isRunning && item.message.id == messageSnapshot.lastOrNull { it.role == "assistant" }?.id,
-                            onEditAndRegenerate = controller::editAndRegenerateUserMessage,
-                            onCreateBranch = controller::createConversationBranch,
+                            onEditAndRegenerate = if (isSubAgent) null else controller::editAndRegenerateUserMessage,
+                            onCreateBranch = if (isSubAgent) null else controller::createConversationBranch,
                         )
                     }
                 }
@@ -752,10 +755,39 @@ internal fun ChatScreen(
                 )
             }
         }
-        val statusLine = listOf(controller.status.value, controller.uploadingStatus.value, actionStatus)
+        val statusLine = if (isSubAgent) {
+            when (conversation?.status) {
+                ConversationStore.STATUS_RUNNING -> controller.status.value
+                ConversationStore.STATUS_INTERRUPTED -> uiText(R.string.status_interrupted)
+                else -> uiText(R.string.status_done)
+            }
+        } else listOf(controller.status.value, controller.uploadingStatus.value, actionStatus)
             .filter { it.isNotBlank() && it != uiText(R.string.status_done) }
             .joinToString(" ")
-        ConversationDock(status = statusLine, liftPx = resolvedKeyboardLiftPx) {
+        ConversationDock(status = statusLine, liftPx = if (isSubAgent) 0 else resolvedKeyboardLiftPx) {
+            if (isSubAgent) return@ConversationDock
+            val children = controller.visibleSubAgents()
+            if (children.isNotEmpty()) {
+                LazyColumn(Modifier.fillMaxWidth().heightIn(max = 156.dp)) {
+                    items(children, key = { it.id }) { child ->
+                        val state = when (child.status) {
+                            ConversationStore.STATUS_RUNNING -> uiText(R.string.ui_generating)
+                            ConversationStore.STATUS_INTERRUPTED -> uiText(R.string.status_interrupted)
+                            else -> uiText(R.string.status_done)
+                        }
+                        Column(Modifier.fillMaxWidth().clickable { controller.selectConversation(child.id) }
+                            .padding(horizontal = 12.dp, vertical = 6.dp)) {
+                            Text(
+                                "${uiText(R.string.label_sub_agent_short)} · ${child.model} · $state",
+                                color = MaterialTheme.colorScheme.primary,
+                                style = MaterialTheme.typography.labelMedium,
+                            )
+                            Text(child.title, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                }
+            }
             Card(
                 Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(28.dp),
