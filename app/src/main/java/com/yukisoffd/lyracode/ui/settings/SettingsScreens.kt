@@ -439,7 +439,7 @@ internal fun SettingsScreen(
                         detail = "mcp_tool_detail"
                     })
                     "mcp_tool_detail" -> McpToolDetailPage(settings, mcpToolServerId, mcpToolName, controller.settingsRevision.intValue)
-                    "local_mcp" -> LocalMcpServerSettings(settings, localMcpServerManager, controller.settingsRevision.intValue)
+                    "local_mcp" -> LocalMcpServerSettings(localMcpServerManager, controller.settingsRevision.intValue)
                     "web_access" -> WebAccessSettings(settings, webAccessManager)
                     "ssh" -> SshSettings(settings, sshExecutor, controller.settingsRevision.intValue)
                     "email" -> EmailSettings(settings, controller.settingsRevision.intValue)

@@ -305,6 +305,18 @@ private fun Modifier.fadeChatScrollEdges(state: LazyListState): Modifier = graph
 }
 
 @Composable
+internal fun KeepScreenOnDuringChat(running: Boolean) {
+    if (!running) return
+    // Let Android scope the request to this visible window, independently of web access.
+    val view = LocalView.current
+    DisposableEffect(view) {
+        val previous = view.keepScreenOn
+        view.keepScreenOn = true
+        onDispose { view.keepScreenOn = previous }
+    }
+}
+
+@Composable
 internal fun ChatScreen(
     controller: ChatController,
     settings: AppSettings,
@@ -356,6 +368,7 @@ internal fun ChatScreen(
     val messageSnapshot = controller.messages.value
     val pendingUploads = controller.pendingUploads
     val isRunning = controller.isActiveConversationRunning()
+    KeepScreenOnDuringChat(isRunning)
     val isGenerating = controller.isActiveConversationGenerating()
     val isCompressing = controller.isActiveHistoryCompressionRunning()
     // A scoped device-control task runs its persisted conversation outside ChatController's

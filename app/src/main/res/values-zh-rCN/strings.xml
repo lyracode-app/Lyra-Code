@@ -1261,7 +1261,7 @@
     <!-- Local MCP Server -->
     <string name="notice_local_mcp_saved">本机 MCP 服务端配置已保存</string>
     <string name="title_local_mcp_as_server">本机作为 MCP 服务端</string>
-    <string name="local_mcp_desc">将 Lyra Code 已启用的 Agent 工具和已启用 MCP 工具暴露给其他 MCP Client。</string>
+    <string name="local_mcp_desc">将已启用的 Agent 和 MCP 工具提供给其他客户端调用。</string>
     <string name="label_server_status">状态：%1$s · %2$s</string>
     <string name="label_local_address_info">本地地址：%1$s</string>
     <string name="label_lan_address_info">局域网地址：%1$s</string>
@@ -1270,10 +1270,11 @@
     <string name="action_configure">配置</string>
     <string name="notice_local_mcp_restarted">本机 MCP 服务端已重启</string>
     <string name="title_external_usage">外部调用说明</string>
-    <string name="external_usage_desc">外部 MCP Client 调用工具时，Lyra Code 默认不再弹出二次确认。请在外部 MCP Client 中配置是否需要用户确认，并避免把未设置认证 Key 的服务暴露到不可信网络。</string>
-    <string name="local_mcp_dialog_hint">其他 MCP Client 可通过 http://主机:端口/mcp 连接。若监听局域网或公网，建议设置认证 Key。</string>
+    <string name="mcp_no_confirmation">外部客户端调用工具时，Lyra Code 不会弹出二次确认。请在客户端开启调用审批。</string>
+    <string name="external_usage_desc">仅在可信网络中开放服务，并在允许其他设备访问前设置认证密钥。</string>
+    <string name="local_mcp_dialog_hint">仅供本机使用时填 127.0.0.1。需要局域网访问时填 0.0.0.0，并设置认证密钥。</string>
     <string name="label_auth_key_optional">认证 Key，可空</string>
-    <string name="notice_auth_key_risk">未设置认证 Key 时，同网络内能访问该端口的客户端都可请求工具调用。</string>
+    <string name="notice_auth_key_risk">未设置密钥，任何能访问该端口的客户端都可调用工具。</string>
     <string name="label_save_and_enable">保存后立即启用</string>
 
     <!-- Sub Agents -->
@@ -2361,6 +2362,23 @@
     <string name="file_plain_text">纯文本</string>
     <string name="file_copy_hash">复制 %1$s</string>
     <string name="file_hash_error">无法计算校验值：%1$s</string>
+    <string name="mcp_bubble">MCP 悬浮球</string>
+    <string name="mcp_hide_bubble">关闭悬浮球</string>
+    <string name="mcp_bubble_hint">在其他应用中轻点悬浮球即可开关 MCP，拖动可移动位置。显示期间会运行前台服务。</string>
+    <string name="mcp_bubble_failed">无法显示悬浮球，请允许 Lyra Code 在其他应用上层显示后重试。</string>
+    <string name="mcp_addresses">连接地址</string>
+    <string name="mcp_device">本机</string>
+    <string name="mcp_lan">局域网</string>
+    <string name="mcp_lan_warning">仅限可信网络</string>
+    <string name="mcp_client_setup">接入配置</string>
+    <string name="mcp_json">外部连接 JSON</string>
+    <string name="mcp_json_auth">包含认证密钥，请仅粘贴到可信客户端。</string>
+    <string name="mcp_json_hint">可粘贴到 MCP 客户端，当前未设置密钥。</string>
+    <string name="mcp_advanced">协议版本与原始配置</string>
+    <string name="mcp_auth_on">认证已启用</string>
+    <string name="mcp_auth_off">未设置认证</string>
+    <string name="mcp_tool_compatibility">部分工具依赖 Lyra Code 的专有功能，在其他应用中可能返回异常结果或无法使用。建议在外部客户端禁用这些工具，避免 AI 误以为它们可用。</string>
+    <string name="mcp_copy_done">已复制</string>
 </resources>
 
 
