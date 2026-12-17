@@ -845,6 +845,7 @@
     <string name="shell_granted">Shell Granted</string>
     <string name="shell_shizuku_running">Shell Shizuku Running</string>
     <string name="shell_need_shizuku">Shell Need Shizuku</string>
+    <string name="shizuku_compatibility_hint">The original Shizuku may not work properly on Android 17 or later. The community versions below offer better support for newer Android versions.</string>
     <string name="label_custom_su_command">Custom Su Command</string>
     <string name="su_command_hint">Su Command Hint</string>
     <string name="action_shell_authorized">Shell Authorized</string>

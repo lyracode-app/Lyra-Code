@@ -885,6 +885,7 @@
     <string name="shell_granted">Shizuku Shell 已授權</string>
     <string name="shell_shizuku_running">Shizuku 正在執行，開啟後請求授權</string>
     <string name="shell_need_shizuku">需要先透過無線除錯或電腦 ADB 啟動 Shizuku</string>
+    <string name="shizuku_compatibility_hint">在 Android 17 及以上版本上，原版 Shizuku 可能無法正常運作。以下社群版本對新版 Android 的支援更好。</string>
     <string name="label_custom_su_command">自定義 su 命令</string>
     <string name="su_command_hint">預設 su -c。可用 {command} 指定命令插入位置，例如 su 0 sh -c {command}。</string>
     <string name="action_shell_authorized">Shell 已授權</string>

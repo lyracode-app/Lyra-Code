@@ -6,11 +6,9 @@ import android.content.ClipboardManager
 import android.os.Build
 import android.os.PersistableBundle
 import android.widget.Toast
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -94,7 +92,7 @@ internal fun LocalMcpServerSettings(manager: LocalMcpServerManager, externalRevi
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            McpSymbol(Icons.Default.Hub)
+            AboutIconBadge(Icons.Default.Hub)
             Text(uiText(R.string.title_local_mcp_as_server), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
             Switch(status.running, onCheckedChange = null, enabled = !busy)
         }
@@ -146,7 +144,7 @@ internal fun LocalMcpServerSettings(manager: LocalMcpServerManager, externalRevi
             if (index > 0) KimiDivider()
             val lan = index > 0 || !local
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                McpSymbol(if (lan) Icons.Default.Lan else Icons.Default.PhoneAndroid)
+                AboutIconBadge(if (lan) Icons.Default.Lan else Icons.Default.PhoneAndroid)
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Text(uiText(if (lan) R.string.mcp_lan else R.string.mcp_device), style = MaterialTheme.typography.titleSmall)
                     if (lan) McpHint(uiText(R.string.mcp_lan_warning), colors.error)
@@ -167,7 +165,7 @@ internal fun LocalMcpServerSettings(manager: LocalMcpServerManager, externalRevi
     KimiSectionLabel(uiText(R.string.mcp_client_setup))
     KimiCardBox {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            McpSymbol(Icons.Default.DataObject)
+            AboutIconBadge(Icons.Default.DataObject)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(uiText(R.string.mcp_json), style = MaterialTheme.typography.titleSmall)
                 McpHint(uiText(if (authenticated) R.string.mcp_json_auth else R.string.mcp_json_hint))
@@ -185,7 +183,7 @@ internal fun LocalMcpServerSettings(manager: LocalMcpServerManager, externalRevi
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Icon(Icons.Default.Tune, null, tint = colors.primary)
+            AboutIconBadge(Icons.Default.Tune)
             Text(uiText(R.string.mcp_advanced), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
             Icon(if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore, null)
         }
@@ -244,7 +242,7 @@ private fun McpBubbleControl() {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Icon(Icons.Default.PictureInPictureAlt, null, tint = colors.primary)
+        AboutIconBadge(Icons.Default.PictureInPictureAlt)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(uiText(R.string.mcp_bubble), style = MaterialTheme.typography.titleSmall)
             McpHint(uiText(R.string.mcp_bubble_hint))
@@ -256,17 +254,6 @@ private fun McpBubbleControl() {
 @Composable
 private fun McpHint(text: String, color: Color = MaterialTheme.colorScheme.onSurfaceVariant) {
     Text(text, style = MaterialTheme.typography.bodySmall, color = color)
-}
-
-@Composable
-private fun McpSymbol(icon: ImageVector) {
-    Surface(
-        shape = CircleShape,
-        color = MaterialTheme.colorScheme.primaryContainer,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.24f)),
-    ) {
-        Icon(icon, null, Modifier.size(42.dp).padding(10.dp))
-    }
 }
 
 @Composable
