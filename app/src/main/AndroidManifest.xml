@@ -76,6 +76,11 @@
         <provider android:name=".plugins.PluginExtensionProvider"
             android:authorities="${applicationId}.plugin-extensions"
             android:exported="false" android:process=":plugins" />
+        <service android:name=".mcp.McpBubbleService" android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="User-controlled floating switch for the local MCP server while using external clients" />
+        </service>
         <service android:name=".webaccess.WebAccessForegroundService" android:exported="false"
             android:foregroundServiceType="specialUse" android:stopWithTask="true">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"

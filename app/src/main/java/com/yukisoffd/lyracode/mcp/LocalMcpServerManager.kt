@@ -7,6 +7,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
@@ -29,6 +31,12 @@ data class LocalMcpServerStatus(
     val message: String,
 )
 
+internal data class LocalMcpServerState(
+    val config: LocalMcpServerConfig,
+    val status: LocalMcpServerStatus,
+    val error: String? = null,
+)
+
 class LocalMcpServerManager(private val settings: AppSettings) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val running = AtomicBoolean(false)
@@ -37,6 +45,8 @@ class LocalMcpServerManager(private val settings: AppSettings) {
     @Volatile private var agent: OpenAiAgent? = null
     @Volatile private var startedAt: Long = 0L
     @Volatile private var message: String = "未启动"
+    private val mutableState = MutableStateFlow(LocalMcpServerState(currentConfig, status()))
+    internal val state = mutableState.asStateFlow()
 
     fun attachAgent(agent: OpenAiAgent) {
         this.agent = agent
@@ -49,7 +59,7 @@ class LocalMcpServerManager(private val settings: AppSettings) {
             host = config.host,
             port = config.port,
             url = serviceUrl(config),
-            lanUrls = lanUrls(config.port),
+            lanUrls = if (config.host == "0.0.0.0" || config.host == "::") lanUrls(config.port) else emptyList(),
             startedAt = startedAt,
             message = message,
         )
@@ -74,9 +84,29 @@ class LocalMcpServerManager(private val settings: AppSettings) {
     }
 
     @Synchronized
-    fun start(config: LocalMcpServerConfig = settings.localMcpServerConfig()): LocalMcpServerStatus {
-        if (running.get() && currentConfig == config) return status()
-        stop(saveDisabled = false)
+    internal fun toggle(): LocalMcpServerStatus =
+        if (running.get()) stop() else start(settings.localMcpServerConfig().copy(enabled = true))
+
+    @Synchronized
+    internal fun save(config: LocalMcpServerConfig): LocalMcpServerStatus {
+        settings.saveLocalMcpServerConfig(config)
+        return syncWithSettings()
+    }
+
+    @Synchronized
+    internal fun restart(): LocalMcpServerStatus = start(settings.localMcpServerConfig(), restart = true)
+
+    private fun publish(error: String? = null): LocalMcpServerStatus = status().also {
+        mutableState.value = LocalMcpServerState(currentConfig, it, error)
+    }
+
+    @Synchronized
+    fun start(config: LocalMcpServerConfig = settings.localMcpServerConfig()): LocalMcpServerStatus =
+        start(config, restart = false)
+
+    private fun start(config: LocalMcpServerConfig, restart: Boolean): LocalMcpServerStatus {
+        if (!restart && running.get() && currentConfig == config) return publish()
+        closeListener()
         val normalized = config.copy(
             host = config.host.ifBlank { AppSettings.DEFAULT_LOCAL_MCP_SERVER_HOST },
             port = config.port.coerceIn(1, 65535),
@@ -96,26 +126,33 @@ class LocalMcpServerManager(private val settings: AppSettings) {
                     launch { handleClient(client, normalized) }
                 }
             }
-            status()
+            publish()
         }.getOrElse { error ->
-            running.set(false)
+            closeListener()
+            currentConfig = normalized.copy(enabled = false)
+            settings.saveLocalMcpServerConfig(currentConfig)
             message = error.message ?: "启动失败"
-            status()
+            publish(message)
         }
+    }
+
+    private fun closeListener() {
+        running.set(false)
+        runCatching { serverSocket?.close() }
+        serverSocket = null
+        startedAt = 0L
     }
 
     @Synchronized
     fun stop(saveDisabled: Boolean = true): LocalMcpServerStatus {
-        running.set(false)
-        runCatching { serverSocket?.close() }
-        serverSocket = null
+        closeListener()
         message = "已停止"
+        currentConfig = settings.localMcpServerConfig()
         if (saveDisabled) {
-            val disabled = settings.localMcpServerConfig().copy(enabled = false)
-            currentConfig = disabled
-            settings.saveLocalMcpServerConfig(disabled)
+            currentConfig = currentConfig.copy(enabled = false)
+            settings.saveLocalMcpServerConfig(currentConfig)
         }
-        return status()
+        return publish()
     }
 
     fun close() {
@@ -232,7 +269,7 @@ class LocalMcpServerManager(private val settings: AppSettings) {
     private fun serviceUrl(config: LocalMcpServerConfig): String {
         val host = when (config.host) {
             "0.0.0.0", "::" -> "127.0.0.1"
-            else -> config.host
+            else -> if (':' in config.host && !config.host.startsWith("[")) "[${config.host}]" else config.host
         }
         return "http://$host:${config.port}/mcp"
     }

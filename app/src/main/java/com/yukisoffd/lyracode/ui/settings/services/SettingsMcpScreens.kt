@@ -33,7 +33,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -45,12 +44,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -61,7 +58,6 @@ import com.yukisoffd.lyracode.data.AppSettings
 import com.yukisoffd.lyracode.data.LocalMcpServerConfig
 import com.yukisoffd.lyracode.data.McpServerConfig
 import com.yukisoffd.lyracode.data.McpToolDefinition
-import com.yukisoffd.lyracode.mcp.LocalMcpServerManager
 import com.yukisoffd.lyracode.mcp.McpClientManager
 import com.yukisoffd.lyracode.mcp.McpJsonConfig
 import com.yukisoffd.lyracode.mcp.McpProtocol
@@ -205,153 +201,6 @@ internal fun McpSettings(
                 }
             }
         }
-    }
-}
-
-@Composable
-internal fun LocalMcpServerSettings(
-    settings: AppSettings,
-    localMcpServerManager: LocalMcpServerManager,
-    externalRevision: Int = 0,
-) {
-    var revision by remember { mutableIntStateOf(0) }
-    val localConfig = remember(revision, externalRevision) { settings.localMcpServerConfig() }
-    val localStatus = remember(revision, externalRevision) { localMcpServerManager.status() }
-    var editing by remember { mutableStateOf(false) }
-    var status by remember { mutableStateOf("") }
-    val clipboard = LocalClipboardManager.current
-    var exportProtocolVersion by rememberSaveable { mutableStateOf(McpProtocol.LEGACY) }
-
-    LaunchedEffect(Unit) {
-        localMcpServerManager.syncWithSettings()
-        revision++
-    }
-    val externalConnectionJson = remember(localConfig, localStatus.url, localStatus.lanUrls, exportProtocolVersion) {
-        buildLocalMcpExternalConnectionJson(localConfig, localStatus.url, localStatus.lanUrls, exportProtocolVersion)
-    }
-
-    if (editing) {
-        LocalMcpServerDialog(
-            initial = localConfig,
-            onDismiss = { editing = false },
-            onSave = { config ->
-                settings.saveLocalMcpServerConfig(config)
-                if (config.enabled) {
-                    localMcpServerManager.start(config)
-                } else {
-                    localMcpServerManager.stop()
-                }
-                editing = false
-                status = uiText(R.string.notice_local_mcp_saved)
-                revision++
-            },
-        )
-    }
-
-    KimiCardBox {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Default.Hub, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-            Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(uiText(R.string.title_local_mcp_as_server), style = MaterialTheme.typography.titleMedium)
-                Text(
-                    uiText(R.string.local_mcp_desc),
-                    color = KimiMuted,
-                    style = MaterialTheme.typography.bodySmall,
-                )
-            }
-            Switch(
-                checked = localConfig.enabled && localStatus.running,
-                onCheckedChange = { enabled ->
-                    val updated = localConfig.copy(enabled = enabled)
-                    if (enabled) {
-                        localMcpServerManager.start(updated)
-                    } else {
-                        settings.saveLocalMcpServerConfig(updated)
-                        localMcpServerManager.stop()
-                    }
-                    revision++
-                },
-            )
-        }
-        KimiDivider()
-        Text(
-            stringResource(
-                    R.string.label_server_status,
-                    if (localStatus.running) uiText(R.string.label_server_running) else uiText(R.string.notice_server_stopped),
-                    localStatus.message,
-                ),
-            color = KimiMuted,
-            style = MaterialTheme.typography.bodySmall,
-        )
-        Text(
-            stringResource(R.string.label_local_address_info, localStatus.url),
-            color = KimiMuted,
-            style = MaterialTheme.typography.bodySmall,
-        )
-        if (localStatus.lanUrls.isNotEmpty()) {
-            Text(
-                uiText(R.string.ui_lan_address) + localStatus.lanUrls.joinToString("  "),
-                color = KimiMuted,
-                style = MaterialTheme.typography.bodySmall,
-            )
-        }
-        Text(
-            if (localConfig.authKey.isBlank()) uiText(R.string.local_mcp_auth_not_set) else uiText(R.string.local_mcp_auth_enabled),
-            color = if (localConfig.authKey.isBlank()) MaterialTheme.colorScheme.error else KimiMuted,
-            style = MaterialTheme.typography.bodySmall,
-        )
-        if (status.isNotBlank()) {
-            Text(status, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodySmall)
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = { editing = true }, shape = KimiPillShape) {
-                Icon(Icons.Default.Settings, contentDescription = null)
-                Spacer(Modifier.width(6.dp))
-                Text(uiText(R.string.action_configure))
-            }
-            OutlinedButton(
-                onClick = {
-                    if (localStatus.running) {
-                        localMcpServerManager.stop()
-                    }
-                    localMcpServerManager.start(localConfig.copy(enabled = true))
-                    status = uiText(R.string.notice_local_mcp_restarted)
-                    revision++
-                },
-                shape = KimiPillShape,
-            ) {
-                Icon(Icons.Default.RestartAlt, contentDescription = null)
-                Spacer(Modifier.width(6.dp))
-                Text(uiText(R.string.action_restart))
-            }
-        }
-    }
-
-    KimiCardBox {
-        Text(uiText(R.string.title_external_usage), style = MaterialTheme.typography.titleMedium)
-        Text(
-            uiText(R.string.external_usage_desc),
-            color = KimiMuted,
-            style = MaterialTheme.typography.bodySmall,
-        )
-        Text(uiText(R.string.ui_external_connection_raw_json), style = MaterialTheme.typography.titleSmall)
-        Text(uiText(R.string.mcp_local_protocol_hint), color = KimiMuted, style = MaterialTheme.typography.bodySmall)
-        MaterialButtonGroup(
-            options = listOf(McpProtocol.LEGACY to McpProtocol.LEGACY, McpProtocol.MODERN to McpProtocol.MODERN),
-            selected = exportProtocolVersion,
-            onSelect = { exportProtocolVersion = it },
-        )
-        CommandCopyCard(
-            command = externalConnectionJson,
-            buttonText = uiText(R.string.ui_copy_external_connection_json),
-            onCopy = { clipboard.setText(AnnotatedString(externalConnectionJson)) },
-        )
-        Text(
-            uiText(R.string.ui_the_copied_config_only_includes_mcp_protocol_version_and),
-            color = KimiMuted,
-            style = MaterialTheme.typography.bodySmall,
-        )
     }
 }
 

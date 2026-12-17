@@ -885,6 +885,7 @@
     <string name="shell_granted">Shizuku Shell 已授權</string>
     <string name="shell_shizuku_running">Shizuku 正在執行，開啟後請求授權</string>
     <string name="shell_need_shizuku">需要先透過無線除錯或電腦 ADB 啟動 Shizuku</string>
+    <string name="shizuku_compatibility_hint">在 Android 17 及以上版本上，原版 Shizuku 可能無法正常運作。以下社群版本對新版 Android 的支援更好。</string>
     <string name="label_custom_su_command">自定義 su 命令</string>
     <string name="su_command_hint">預設 su -c。可用 {command} 指定命令插入位置，例如 su 0 sh -c {command}。</string>
     <string name="action_shell_authorized">Shell 已授權</string>
@@ -1261,7 +1262,7 @@
     <!-- Local MCP Server -->
     <string name="notice_local_mcp_saved">本機 MCP 服務端配置已儲存</string>
     <string name="title_local_mcp_as_server">本機作為 MCP 服務端</string>
-    <string name="local_mcp_desc">將 Lyra Code 已啟用的 Agent 工具和已啟用 MCP 工具暴露給其他 MCP Client。</string>
+    <string name="local_mcp_desc">將已啟用的 Agent 和 MCP 工具提供給其他用戶端呼叫。</string>
     <string name="label_server_status">狀態：%1$s · %2$s</string>
     <string name="label_local_address_info">本地地址：%1$s</string>
     <string name="label_lan_address_info">區域網地址：%1$s</string>
@@ -1270,10 +1271,11 @@
     <string name="action_configure">配置</string>
     <string name="notice_local_mcp_restarted">本機 MCP 服務端已重啟</string>
     <string name="title_external_usage">外部呼叫說明</string>
-    <string name="external_usage_desc">外部 MCP Client 呼叫工具時，Lyra Code 預設不再彈出二次確認。請在外部 MCP Client 中配置是否需要使用者確認，並避免把未設定認證 Key 的服務暴露到不可信網路。</string>
-    <string name="local_mcp_dialog_hint">其他 MCP Client 可透過 http://主機:埠/mcp 連線。若監聽區域網或公網，建議設定認證 Key。</string>
+    <string name="mcp_no_confirmation">外部用戶端呼叫工具時，Lyra Code 不會跳出二次確認視窗。請在用戶端啟用呼叫審核。</string>
+    <string name="external_usage_desc">僅在可信網路中開放服務，並在允許其他裝置存取前設定認證金鑰。</string>
+    <string name="local_mcp_dialog_hint">僅供本機使用時填入 127.0.0.1。需要區域網路存取時填入 0.0.0.0，並設定認證金鑰。</string>
     <string name="label_auth_key_optional">認證 Key，可空</string>
-    <string name="notice_auth_key_risk">未設定認證 Key 時，同網路內能訪問該埠的客戶端都可請求工具呼叫。</string>
+    <string name="notice_auth_key_risk">未設定金鑰，任何能存取該連接埠的用戶端都可呼叫工具。</string>
     <string name="label_save_and_enable">儲存後立即啟用</string>
 
     <!-- Sub Agents -->
@@ -2361,6 +2363,23 @@
     <string name="file_plain_text">純文字</string>
     <string name="file_copy_hash">複製 %1$s</string>
     <string name="file_hash_error">無法計算校驗值：%1$s</string>
+    <string name="mcp_bubble">MCP 懸浮球</string>
+    <string name="mcp_hide_bubble">關閉懸浮球</string>
+    <string name="mcp_bubble_hint">在其他應用程式中輕點懸浮球即可開關 MCP，拖曳可移動位置。顯示期間會執行前景服務。</string>
+    <string name="mcp_bubble_failed">無法顯示懸浮球，請允許 Lyra Code 在其他應用程式上層顯示後重試。</string>
+    <string name="mcp_addresses">連線位址</string>
+    <string name="mcp_device">本機</string>
+    <string name="mcp_lan">區域網路</string>
+    <string name="mcp_lan_warning">僅限可信網路</string>
+    <string name="mcp_client_setup">連線設定</string>
+    <string name="mcp_json">外部連線 JSON</string>
+    <string name="mcp_json_auth">包含認證金鑰，請僅貼到可信用戶端。</string>
+    <string name="mcp_json_hint">可貼到 MCP 用戶端，目前未設定金鑰。</string>
+    <string name="mcp_advanced">通訊協定版本與原始設定</string>
+    <string name="mcp_auth_on">已啟用認證</string>
+    <string name="mcp_auth_off">未設定認證</string>
+    <string name="mcp_tool_compatibility">部分工具依賴 Lyra Code 的專屬功能，在其他應用程式中可能傳回異常結果或無法使用。建議在外部用戶端停用這些工具，避免 AI 誤以為它們可用。</string>
+    <string name="mcp_copy_done">已複製</string>
 </resources>
 
 

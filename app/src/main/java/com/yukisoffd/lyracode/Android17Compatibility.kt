@@ -13,6 +13,9 @@ internal object Android17Compatibility {
     fun requiresLocalNetworkPermission(sdkInt: Int = Build.VERSION.SDK_INT): Boolean =
         sdkInt >= API_LEVEL
 
+    fun shouldShowShizukuAlternatives(sdkInt: Int = Build.VERSION.SDK_INT): Boolean =
+        sdkInt >= API_LEVEL
+
     fun hasLocalNetworkAccess(context: Context): Boolean =
         !requiresLocalNetworkPermission() ||
             ContextCompat.checkSelfPermission(

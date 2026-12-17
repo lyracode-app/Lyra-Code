@@ -845,6 +845,7 @@
     <string name="shell_granted">Shell Granted</string>
     <string name="shell_shizuku_running">Shell Shizuku Running</string>
     <string name="shell_need_shizuku">Shell Need Shizuku</string>
+    <string name="shizuku_compatibility_hint">The original Shizuku may not work properly on Android 17 or later. The community versions below offer better support for newer Android versions.</string>
     <string name="label_custom_su_command">Custom Su Command</string>
     <string name="su_command_hint">Su Command Hint</string>
     <string name="action_shell_authorized">Shell Authorized</string>
@@ -1196,8 +1197,8 @@
     <string name="label_timeout_seconds">Timeout Seconds</string>
     <string name="label_raw_json">Raw JSON</string>
     <string name="notice_local_mcp_saved">Local MCP Saved</string>
-    <string name="title_local_mcp_as_server">Local MCP As Server</string>
-    <string name="local_mcp_desc">Local MCP Desc</string>
+    <string name="title_local_mcp_as_server">Run an MCP server</string>
+    <string name="local_mcp_desc">Share enabled Agent and MCP tools with other MCP clients.</string>
     <string name="label_server_status">Status: %1$s · %2$s</string>
     <string name="label_local_address_info">Local address: %1$s</string>
     <string name="label_lan_address_info">Lan Address Info %1$s</string>
@@ -1205,11 +1206,12 @@
     <string name="local_mcp_auth_enabled">Authentication: Enabled Authorization Bearer / X-Lyra-MCP-Key</string>
     <string name="action_configure">Configure</string>
     <string name="notice_local_mcp_restarted">Local MCP Restarted</string>
-    <string name="title_external_usage">External Usage</string>
-    <string name="external_usage_desc">External Usage Desc</string>
-    <string name="local_mcp_dialog_hint">Local MCP Dialog Hint</string>
+    <string name="title_external_usage">Using tools in other apps</string>
+    <string name="mcp_no_confirmation">Lyra Code does not ask for confirmation when another client calls a tool. Enable tool approvals in the client.</string>
+    <string name="external_usage_desc">Only share the server on trusted networks. Set an authentication key before allowing network access.</string>
+    <string name="local_mcp_dialog_hint">Use 127.0.0.1 for this device only. To accept LAN connections, use 0.0.0.0 and set an authentication key.</string>
     <string name="label_auth_key_optional">Auth Key Optional</string>
-    <string name="notice_auth_key_risk">Auth Key Risk</string>
+    <string name="notice_auth_key_risk">Without a key, any client that can reach this port can call tools.</string>
     <string name="label_save_and_enable">Save And Enable</string>
     <string name="title_sub_agent_orchestration">Sub-agent orchestration</string>
     <string name="sub_agent_settings_desc">The main model can delegate independent tasks and choose the reasoning effort for each. Open sub-agent chats from the running status or conversation history.</string>
@@ -2278,4 +2280,21 @@
     <string name="file_plain_text">Plain text</string>
     <string name="file_copy_hash">Copy %1$s</string>
     <string name="file_hash_error">Could not calculate checksums: %1$s</string>
+    <string name="mcp_bubble">MCP floating button</string>
+    <string name="mcp_hide_bubble">Hide floating button</string>
+    <string name="mcp_bubble_hint">Tap to start or stop MCP over other apps. Drag to move. A foreground service runs while the button is visible.</string>
+    <string name="mcp_bubble_failed">To show the floating button, allow Lyra Code to display over other apps and try again.</string>
+    <string name="mcp_addresses">Connection addresses</string>
+    <string name="mcp_device">This device</string>
+    <string name="mcp_lan">Local network</string>
+    <string name="mcp_lan_warning">Trusted networks only</string>
+    <string name="mcp_client_setup">Client setup</string>
+    <string name="mcp_json">Client JSON</string>
+    <string name="mcp_json_auth">Includes the authentication key. Paste only into a trusted client.</string>
+    <string name="mcp_json_hint">Paste into your MCP client. No authentication key is set.</string>
+    <string name="mcp_advanced">Protocol version and raw JSON</string>
+    <string name="mcp_auth_on">Authenticated</string>
+    <string name="mcp_auth_off">No auth</string>
+    <string name="mcp_tool_compatibility">Some tools rely on features unique to Lyra Code. They may return incorrect results or fail in other apps. Disable these tools in the external client so the model does not try to use them.</string>
+    <string name="mcp_copy_done">Copied</string>
 </resources>

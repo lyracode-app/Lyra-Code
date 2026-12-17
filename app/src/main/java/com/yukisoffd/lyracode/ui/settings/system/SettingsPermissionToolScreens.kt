@@ -212,12 +212,20 @@ internal fun SystemPermissionSettings(
         }
         Text(rootStatus, color = KimiMuted, style = MaterialTheme.typography.bodySmall)
         KimiDivider()
-        SettingsExternalLinkRow(
-            icon = Icons.Default.Link,
-            title = "Shizuku GitHub",
-            subtitle = "RikkaApps/Shizuku",
-            url = "https://github.com/RikkaApps/Shizuku",
-        )
+        ShizukuLink("Shizuku GitHub", "RikkaApps/Shizuku")
+        if (Android17Compatibility.shouldShowShizukuAlternatives()) {
+            KimiDivider()
+            Text(
+                uiText(R.string.shizuku_compatibility_hint),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodySmall,
+            )
+            ShizukuLink("Shizuku-Next", "rushiranpise/Shizuku-Next")
+            KimiDivider()
+            ShizukuLink("ShizukuPlus", "thejaustin/ShizukuPlus")
+            KimiDivider()
+            ShizukuLink("Shizuku (thedjchi)", "thedjchi/Shizuku")
+        }
     }
     Text(
         uiText(R.string.system_permissions_hint),
@@ -227,6 +235,16 @@ internal fun SystemPermissionSettings(
 }
 
 private const val SHIZUKU_PERMISSION_REQUEST_CODE = 2300
+
+@Composable
+private fun ShizukuLink(title: String, repository: String) {
+    SettingsExternalLinkRow(
+        icon = Icons.Default.Link,
+        title = title,
+        subtitle = repository,
+        url = "https://github.com/$repository",
+    )
+}
 
 @Composable
 internal fun PermissionSettings(termuxExecutor: TermuxExecutor) {

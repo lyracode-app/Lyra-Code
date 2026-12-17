@@ -13,6 +13,7 @@ import com.yukisoffd.lyracode.data.BackupManager
 import com.yukisoffd.lyracode.data.ConversationStore
 import com.yukisoffd.lyracode.filetransfer.FileTransferClient
 import com.yukisoffd.lyracode.mcp.LocalMcpServerManager
+import com.yukisoffd.lyracode.mcp.McpBubbleService
 import com.yukisoffd.lyracode.mcp.McpClientManager
 import com.yukisoffd.lyracode.server.MiniServerManager
 import com.yukisoffd.lyracode.ssh.SshExecutor
@@ -86,7 +87,7 @@ internal class ChatRuntime private constructor(context: Context) {
             runtimeHolder.detach(activity)
             // Stop Activity-scoped listeners without cancelling the controller's runs.
             miniServerManager.stop()
-            localMcpServerManager.stop(saveDisabled = false)
+            if (!McpBubbleService.active.value) localMcpServerManager.stop(saveDisabled = false)
         }
     }
 
