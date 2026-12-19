@@ -248,7 +248,13 @@ internal class AgentToolSchemaFactory(
         .put(function("global_search_files", "Search /storage/emulated/0 by file name or path fragment. Use only after search_files returns SEARCH_EMPTY and the target may be outside the workspace. Returns absolute shared-storage paths that can be passed to global_* file tools.", "query" to "string"))
         .put(function("get_file_info", "Get metadata for a workspace file or directory.", "path" to "string"))
         .put(function("list_skill_files", "List files in an enabled Skill package. First determine relevance from LYRA_ACTIVE_SKILLS_V1, then inspect the package.", "skill_id" to "string"))
-        .put(function("read_skill_file", "Read a text file from a Skill package. Start with SKILL.md and read only files relevant to the current task.", "skill_id" to "string", "path" to "string"))
+        .put(function("read_skill_file", "Read a text file from a Skill package. Start with the listed entry_path and read only files relevant to the current task.", "skill_id" to "string", "path" to "string"))
+        .put(functionWithOptional(
+            "copy_skill_file",
+            "Copy one Skill file byte-for-byte after approval. Use path from list_skill_files and a new destination_path including the filename. For destination=proot supply linux_id and an absolute Linux path such as /root/tools/run.py. For destination=global use Android shared storage such as Download/run.py. Creates parent folders, never overwrites or executes files.",
+            required = listOf("skill_id" to "string", "path" to "string", "destination" to "string", "destination_path" to "string"),
+            optional = listOf("linux_id" to "string"),
+        ))
         if (termuxExecutor.hasRunCommandPermission()) {
             definitions.put(
                 functionWithOptional(
@@ -292,7 +298,7 @@ internal class AgentToolSchemaFactory(
         .put(
             functionWithOptional(
                 "manage_app_config",
-                "Manage MCP, SSH, email (IMAP/SMTP), WebDAV, FTP/FTPS/SFTP, Skill, and Agent-tool configuration when the user asks to add, update, enable, disable, or delete it. For MCP, list returns raw_json: edit that complete JSON and submit raw_json (string) or config_json (object) with the existing id. This replaces the connection JSON exactly, preserving custom fields and headers; it takes precedence over url/auth_key/transport. Authorization values are used verbatim: include Bearer only when required by that server. Removing a header removes authentication; no old key is inherited. protocolVersion supports 2025-11-25 (initialize), 2026-07-28 (stateless Streamable HTTP), and older legacy revisions; omit it for automatic detection. Without raw_json/config_json, only supplied basic fields are patched. If the target is ambiguous, call target=all action=list and inspect disabled_summary. Ask for missing account credentials; never invent them. Agent tools can only be enabled or disabled, and manage_app_config itself cannot be disabled.",
+                "Manage MCP, SSH, email (IMAP/SMTP), WebDAV, FTP/FTPS/SFTP, Skill, and Agent-tool configuration when the user asks to add, update, enable, disable, or delete it. For Skills, install or replace the whole package with zip_url (direct ZIP) or url (repository or Markdown). To update files use action=update with the existing id and the new URL. Without a URL only metadata or enabled state changes. For MCP, list returns raw_json: edit that complete JSON and submit raw_json (string) or config_json (object) with the existing id. This replaces the connection JSON exactly, preserving custom fields and headers; it takes precedence over url/auth_key/transport. Authorization values are used verbatim: include Bearer only when required by that server. Removing a header removes authentication; no old key is inherited. protocolVersion supports 2025-11-25 (initialize), 2026-07-28 (stateless Streamable HTTP), and older legacy revisions; omit it for automatic detection. Without raw_json/config_json, only supplied basic fields are patched. If the target is ambiguous, call target=all action=list and inspect disabled_summary. Ask for missing account credentials; never invent them. Agent tools can only be enabled or disabled, and manage_app_config itself cannot be disabled.",
                 required = listOf("target" to "string", "action" to "string"),
                 optional = listOf(
                     "id" to "string",

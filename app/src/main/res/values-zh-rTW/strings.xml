@@ -88,16 +88,16 @@
     <string name="action_import_skills">匯入 Skills</string>
     <string name="label_installed_count">%1$d 個已安裝</string>
     <string name="notice_no_skills">暫無 Skills</string>
-    <string name="skills_empty_hint">匯入 zip、單個 SKILL.md 或倉庫後會在這裡顯示，可啟用、禁用或刪除。</string>
+    <string name="skills_empty_hint">匯入的 ZIP、Markdown 檔案或儲存庫將顯示在這裡，可啟用、停用或刪除。</string>
     <string name="label_installed">已安裝</string>
     <string name="action_import_from_file">從檔案匯入</string>
-    <string name="label_import_file_hint">選擇 zip 或單個 SKILL.md</string>
+    <string name="label_import_file_hint">選擇 ZIP 或單個 Markdown 檔案</string>
     <string name="action_import_from_repo">從倉庫匯入</string>
     <string name="label_import_repo_hint">GitHub / Gitee / GitLab</string>
     <string name="action_manual_add">手動新增</string>
     <string name="label_manual_add_hint">直接編輯 SKILL.md</string>
     <string name="title_import_from_repo">從倉庫匯入</string>
-    <string name="repo_import_description">輸入 GitHub、Gitee 或 GitLab 倉庫連結，Lyra Code 會自動下載倉庫檔案並識別 SKILL.md。</string>
+    <string name="repo_import_description">支援 GitHub、Gitee、GitLab 儲存庫連結、ZIP 和 Markdown 直接連結。可辨識任意目錄中的 Markdown 檔案。</string>
     <string name="label_repo_link">GitHub / Gitee / GitLab 連結</string>
     <string name="action_import">匯入</string>
     <string name="title_manual_add">手動新增</string>
@@ -2380,6 +2380,12 @@
     <string name="mcp_auth_off">未設定認證</string>
     <string name="mcp_tool_compatibility">部分工具依賴 Lyra Code 的專屬功能，在其他應用程式中可能傳回異常結果或無法使用。建議在外部用戶端停用這些工具，避免 AI 誤以為它們可用。</string>
     <string name="mcp_copy_done">已複製</string>
+    <string name="borderless_components_title">無邊框元件</string>
+    <string name="borderless_components_desc">隱藏回覆中圖表、互動元件、SVG 和媒體的外框與背景，同時隱藏複製、儲存、全螢幕等快捷按鈕。</string>
+    <string name="tool_copy_skill_file">複製 Skill 檔案</string>
+    <string name="tool_copy_skill_file_desc">將生效的 Skill 套件內檔案複製到 PRoot Linux 或 Android 共用儲存空間。</string>
+    <string name="approval_copy_skill_file">將 %1$s 複製到 %2$s 的 %3$s</string>
+    <string name="approval_copy_skill_file_risk">僅建立新檔案，不會自動執行。共用儲存空間中的檔案可能被其他應用程式讀取。</string>
 </resources>
 
 

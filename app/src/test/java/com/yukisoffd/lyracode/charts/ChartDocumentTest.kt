@@ -8,6 +8,17 @@ import org.junit.Test
 import java.io.File
 
 class ChartDocumentTest {
+    @Test fun borderlessPreviewUsesTransparentHtmlAndRendererPayload() {
+        val document = ChartDocument.create("mermaid", "flowchart LR\n A --> B")
+        assertTrue(chartHtml(document, dark = false).contains("background:#ffffff"))
+        for (dark in listOf(true, false)) {
+            val html = chartHtml(document, dark, borderless = true)
+            assertTrue(html.contains("background:transparent"))
+            assertTrue(html.contains("padding:0px"))
+            assertTrue(JSONObject(chartPayloadJson(document, dark, borderless = true)).getBoolean("borderless"))
+        }
+    }
+
     @Test fun toolResultRoundTripsThroughTheMarkdownDocument() {
         val args = JSONObject().put("engine", "mermaid").put("title", "中文流程图")
             .put("source", "flowchart LR\n A[开始] --> B[结束]")

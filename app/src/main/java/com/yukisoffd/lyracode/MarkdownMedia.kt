@@ -335,6 +335,21 @@ internal fun MarkdownMediaPreview(alt: String, url: String) {
     val scope = rememberCoroutineScope()
     val decoded = remember(url) { decodeMediaPayload(url) }
     val kind = remember(url, decoded?.mimeType) { mediaKindForSource(url, decoded?.mimeType) }
+    @Composable fun preview() {
+        if (decoded != null) {
+            DataUrlInlinePreview(decoded)
+        } else if (kind == "image") {
+            SourceImagePreview(url)
+        } else if (kind == "video" || kind == "audio") {
+            EmbeddedMediaPlayer(url, kind)
+        } else {
+            MarkdownText("[$url]($url)", style = MaterialTheme.typography.bodySmall)
+        }
+    }
+    if (LocalBorderlessComponents.current) {
+        preview()
+        return
+    }
     var saveStatus by remember { mutableStateOf("") }
     Card(
         Modifier.fillMaxWidth(),
@@ -352,21 +367,17 @@ internal fun MarkdownMediaPreview(alt: String, url: String) {
                     }
                 }) { Text(uiText(R.string.file_editor_save)) }
             }
-            if (decoded != null) {
-                DataUrlInlinePreview(decoded)
-            } else if (kind == "image") {
-                SourceImagePreview(url)
-            } else if (kind == "video" || kind == "audio") {
-                EmbeddedMediaPlayer(url, kind)
-            } else {
-                MarkdownText("[$url]($url)", style = MaterialTheme.typography.bodySmall)
-            }
+            preview()
             if (saveStatus.isNotBlank()) {
                 Text(saveStatus, color = KimiMuted, style = MaterialTheme.typography.labelSmall)
             }
         }
     }
 }
+
+@Composable
+internal fun Modifier.inlineMediaFrame(color: Color = MaterialTheme.colorScheme.surface): Modifier =
+    if (LocalBorderlessComponents.current) this else clip(RoundedCornerShape(12.dp)).background(color)
 
 @Composable
 internal fun SourceImagePreview(source: String) {
@@ -396,8 +407,7 @@ internal fun SourceImagePreview(source: String) {
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(max = 360.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(MaterialTheme.colorScheme.surface)
+                    .inlineMediaFrame()
                     .clickable { previewOpen = true },
                 contentScale = ContentScale.Fit,
             )
@@ -446,8 +456,7 @@ internal fun EmbeddedMediaPlayer(source: String, kind: String) {
         modifier = Modifier
             .fillMaxWidth()
             .height(if (kind == "audio") 96.dp else 240.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(Color.Black.copy(alpha = 0.25f)),
+            .inlineMediaFrame(Color.Black.copy(alpha = 0.25f)),
         factory = {
             VideoView(it).apply {
                 videoViewHolder.value = this
@@ -467,7 +476,7 @@ internal fun EmbeddedMediaPlayer(source: String, kind: String) {
             }
         },
         )
-        if (kind == "video") {
+        if (kind == "video" && !LocalBorderlessComponents.current) {
             TextButton(
                 onClick = { previewOpen = true },
                 modifier = Modifier.align(Alignment.TopEnd).padding(8.dp),
@@ -507,8 +516,7 @@ internal fun DataUrlInlinePreview(decoded: DecodedDataUrl) {
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(max = 360.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(MaterialTheme.colorScheme.surface)
+                        .inlineMediaFrame()
                         .clickable { previewOpen = true },
                     contentScale = ContentScale.Fit,
                 )
@@ -532,6 +540,18 @@ internal fun DataUrlInlinePreview(decoded: DecodedDataUrl) {
         }
     } else {
         val kind = mediaKindForSource("", decoded.mimeType)
+        if (LocalBorderlessComponents.current && (kind == "video" || kind == "audio")) {
+            val context = LocalContext.current
+            var uri by remember(decoded.bytes) { mutableStateOf<Uri?>(null) }
+            var failed by remember(decoded.bytes) { mutableStateOf(false) }
+            LaunchedEffect(decoded.bytes) {
+                uri = withContext(Dispatchers.IO) { cacheDecodedPreviewMedia(context, decoded) }
+                failed = uri == null
+            }
+            if (uri != null) EmbeddedMediaPlayer(uri.toString(), kind)
+            else Text(uiText(if (failed) R.string.ui_unrecognized_media_url else R.string.ui_loading_media), color = KimiMuted)
+            return
+        }
         Text("${decoded.mimeType} · ${decoded.bytes.size} bytes", color = KimiMuted, style = MaterialTheme.typography.bodySmall)
         if (kind == "video" || kind == "audio") {
             KimiChip(if (kind == "video") uiText(R.string.action_fullscreen_play) else uiText(R.string.media_preview_play), onClick = { previewOpen = true })

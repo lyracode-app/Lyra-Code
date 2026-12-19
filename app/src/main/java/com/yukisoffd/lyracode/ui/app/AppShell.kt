@@ -359,7 +359,9 @@ internal fun LyraCodeApp(
     }
     val skillFileLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
         if (uri != null) {
-            updateSkillImportStatus(settings.importSkillFile(uri))
+            scope.launch {
+                updateSkillImportStatus(withContext(Dispatchers.IO) { settings.importSkillFile(uri) })
+            }
         }
     }
     val backupZipLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->

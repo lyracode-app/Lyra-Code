@@ -88,16 +88,16 @@
     <string name="action_import_skills">导入 Skills</string>
     <string name="label_installed_count">%1$d 个已安装</string>
     <string name="notice_no_skills">暂无 Skills</string>
-    <string name="skills_empty_hint">导入 zip、单个 SKILL.md 或仓库后会在这里显示，可启用、禁用或删除。</string>
+    <string name="skills_empty_hint">导入的 ZIP、Markdown 文件或仓库将显示在这里，可启用、禁用或删除。</string>
     <string name="label_installed">已安装</string>
     <string name="action_import_from_file">从文件导入</string>
-    <string name="label_import_file_hint">选择 zip 或单个 SKILL.md</string>
+    <string name="label_import_file_hint">选择 ZIP 或单个 Markdown 文件</string>
     <string name="action_import_from_repo">从仓库导入</string>
     <string name="label_import_repo_hint">GitHub / Gitee / GitLab</string>
     <string name="action_manual_add">手动添加</string>
     <string name="label_manual_add_hint">直接编辑 SKILL.md</string>
     <string name="title_import_from_repo">从仓库导入</string>
-    <string name="repo_import_description">输入 GitHub、Gitee 或 GitLab 仓库链接，Lyra Code 会自动下载仓库文件并识别 SKILL.md。</string>
+    <string name="repo_import_description">支持 GitHub、Gitee、GitLab 仓库链接、ZIP 和 Markdown 直链。可识别任意目录中的 Markdown 文件。</string>
     <string name="label_repo_link">GitHub / Gitee / GitLab 链接</string>
     <string name="action_import">导入</string>
     <string name="title_manual_add">手动添加</string>
@@ -2380,6 +2380,12 @@
     <string name="mcp_auth_off">未设置认证</string>
     <string name="mcp_tool_compatibility">部分工具依赖 Lyra Code 的专有功能，在其他应用中可能返回异常结果或无法使用。建议在外部客户端禁用这些工具，避免 AI 误以为它们可用。</string>
     <string name="mcp_copy_done">已复制</string>
+    <string name="borderless_components_title">无边框组件</string>
+    <string name="borderless_components_desc">隐藏回复中图表、交互组件、SVG 和媒体的外框与背景，同时隐藏复制、保存、全屏等快捷按钮。</string>
+    <string name="tool_copy_skill_file">复制 Skill 文件</string>
+    <string name="tool_copy_skill_file_desc">将生效的 Skill 包内文件复制到 PRoot Linux 或 Android 共享存储。</string>
+    <string name="approval_copy_skill_file">将 %1$s 复制到 %2$s 的 %3$s</string>
+    <string name="approval_copy_skill_file_risk">仅新建文件，不会自动执行。共享存储中的文件可能被其他应用读取。</string>
 </resources>
 
 

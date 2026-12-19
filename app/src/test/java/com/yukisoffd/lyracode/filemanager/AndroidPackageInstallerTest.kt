@@ -1,11 +1,61 @@
 package com.yukisoffd.lyracode.filemanager
 
+import com.yukisoffd.lyracode.system.SystemCommandResult
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 
 class AndroidPackageInstallerTest {
+    @Test
+    fun shellSuccessStopsTheUpdateInstallChain() = runTest {
+        val attempt = checkNotNull(shellInstall(0, "Success\n"))
+        assertEquals(AndroidInstallMode.SHELL, attempt.mode)
+        assertTrue(attempt.installed)
+    }
+
+    @Test
+    fun dispatchedUpdateWithoutReliableReceiptDoesNotStartAnotherInstaller() = runTest {
+        val results = listOf(
+            shellInstall(-1),
+            shellInstall(0),
+            shellInstall(137),
+            shellInstall(1),
+            shellInstall(1, "Success"),
+        )
+        for (result in results) {
+            val attempt = checkNotNull(result)
+            assertTrue(attempt.unconfirmed)
+            assertFalse(attempt.installed)
+        }
+    }
+
+    @Test
+    fun unavailableShellAndExplicitFailureAllowFallback() = runTest {
+        assertNull(shellInstall(-1, dispatched = false))
+        assertNull(shellInstall(1, "Failure [INSTALL_FAILED_INSUFFICIENT_STORAGE]"))
+        assertNull(shellInstall(1, stderr = "stat: Permission denied"))
+    }
+
+    @Test
+    fun ordinaryFileManagerInstallKeepsItsFallback() = runTest {
+        assertNull(shellInstall(-1, isUpdate = false))
+    }
+
+    private suspend fun shellInstall(
+        exitCode: Int,
+        stdout: String = "",
+        stderr: String = "",
+        dispatched: Boolean = true,
+        isUpdate: Boolean = true,
+    ) = tryPackageInstall(AndroidInstallMode.SHELL, mutableListOf(), isUpdate) { beforeDispatch ->
+        if (dispatched) beforeDispatch()
+        SystemCommandResult(exitCode == 0, "shell", exitCode, stdout, stderr)
+    }
+
     @Test
     fun recognizesAndroidPackageFormatsCaseInsensitively() {
         assertTrue(isAndroidPackageFile(File("release.APK")))

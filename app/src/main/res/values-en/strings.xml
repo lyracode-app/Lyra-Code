@@ -88,16 +88,16 @@
     <string name="action_import_skills">Import Skills</string>
     <string name="label_installed_count">%1$d installed</string>
     <string name="notice_no_skills">No Skills yet</string>
-    <string name="skills_empty_hint">Imported zip files, single SKILL.md files, or repositories will appear here.</string>
+    <string name="skills_empty_hint">Imported ZIP files, Markdown files and repositories will appear here.</string>
     <string name="label_installed">Installed</string>
     <string name="action_import_from_file">Import from file</string>
-    <string name="label_import_file_hint">Choose a zip or SKILL.md</string>
+    <string name="label_import_file_hint">Choose a ZIP or Markdown file</string>
     <string name="action_import_from_repo">Import from repository</string>
     <string name="label_import_repo_hint">GitHub / Gitee / GitLab</string>
     <string name="action_manual_add">Add manually</string>
     <string name="label_manual_add_hint">Edit SKILL.md directly</string>
     <string name="title_import_from_repo">Import from repository</string>
-    <string name="repo_import_description">Enter a GitHub, Gitee, or GitLab repository URL. Lyra Code will download the repository and find SKILL.md.</string>
+    <string name="repo_import_description">Enter a GitHub, Gitee or GitLab repository, ZIP or Markdown URL. Markdown files can be in any folder.</string>
     <string name="label_repo_link">GitHub / Gitee / GitLab URL</string>
     <string name="action_import">Import</string>
     <string name="title_manual_add">Add manually</string>
@@ -2297,4 +2297,10 @@
     <string name="mcp_auth_off">No auth</string>
     <string name="mcp_tool_compatibility">Some tools rely on features unique to Lyra Code. They may return incorrect results or fail in other apps. Disable these tools in the external client so the model does not try to use them.</string>
     <string name="mcp_copy_done">Copied</string>
+    <string name="borderless_components_title">Borderless components</string>
+    <string name="borderless_components_desc">Hide frames, backgrounds and shortcuts such as copy, save and fullscreen around charts, widgets, SVGs and media in replies.</string>
+    <string name="tool_copy_skill_file">Copy Skill file</string>
+    <string name="tool_copy_skill_file_desc">Copy a file from an active Skill to PRoot Linux or Android shared storage.</string>
+    <string name="approval_copy_skill_file">Copy %1$s to %2$s at %3$s</string>
+    <string name="approval_copy_skill_file_risk">Creates a new file without running it. Files in shared storage may be visible to other apps.</string>
 </resources>

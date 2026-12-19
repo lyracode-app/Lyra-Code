@@ -71,6 +71,12 @@ class GlobalFileManager {
         written
     }
 
+    internal fun copyNewFile(path: String, input: InputStream): Long {
+        val size = copyToNewFile(input, resolveForWrite(path))
+        invalidateSearchIndex()
+        return size
+    }
+
     fun appendFile(path: String, content: String): Result<String> = runCatching {
         val file = resolveForWrite(path)
         file.parentFile?.mkdirs()

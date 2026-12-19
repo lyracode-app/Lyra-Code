@@ -761,6 +761,7 @@ internal fun agentToolCatalog(): List<AgentToolInfo> = listOf(
     AgentToolInfo("global_search_files", uiText(R.string.tool_global_search_files), uiText(R.string.tool_global_search_files_desc)),
     AgentToolInfo("get_file_info", uiText(R.string.tool_get_file_info), uiText(R.string.tool_get_file_info_desc)),
     AgentToolInfo("list_skill_files", uiText(R.string.tool_list_skill_files), uiText(R.string.tool_list_skill_files_desc)),
+    AgentToolInfo("copy_skill_file", uiText(R.string.tool_copy_skill_file), uiText(R.string.tool_copy_skill_file_desc)),
     AgentToolInfo("read_skill_file", uiText(R.string.tool_read_skill_file), uiText(R.string.tool_read_skill_file_desc)),
     AgentToolInfo("run_command", uiText(R.string.tool_run_command), uiText(R.string.tool_run_command_desc)),
     AgentToolInfo("web_search", uiText(R.string.tool_web_search), uiText(R.string.tool_web_search_desc)),

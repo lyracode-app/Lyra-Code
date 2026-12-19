@@ -83,18 +83,18 @@ private fun validateChartJson(value: Any?, depth: Int = 0) {
 }
 
 /** Never put model-authored source into HTML or executable JavaScript. */
-internal fun chartPayloadJson(document: ChartDocument, dark: Boolean, fullscreen: Boolean = false): String = document.toJson()
-    .put("dark", dark).put("fullscreen", fullscreen).toString()
+internal fun chartPayloadJson(document: ChartDocument, dark: Boolean, fullscreen: Boolean = false, borderless: Boolean = false): String = document.toJson()
+    .put("dark", dark).put("fullscreen", fullscreen).put("borderless", borderless).toString()
     .replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
     .replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")
 
-internal fun chartHtml(document: ChartDocument, dark: Boolean, fullscreen: Boolean = false): String = """
+internal fun chartHtml(document: ChartDocument, dark: Boolean, fullscreen: Boolean = false, borderless: Boolean = false): String = """
     <!doctype html><html><head><meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=5">
     <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src data: blob:; font-src 'none'; connect-src 'none';">
-    <style>html,body{margin:0;background:${if (dark) "#1c1b1f" else "#ffffff"};color:${if (dark) "#ece6f0" else "#1c1b1f"};font-family:system-ui,sans-serif}#chart-viewport{position:relative;width:100%}#chart{box-sizing:border-box;padding:12px}#chart>svg{display:block;margin:auto}#chart a{pointer-events:none}</style>
+    <style>html,body{margin:0;background:${if (borderless) "transparent" else if (dark) "#1c1b1f" else "#ffffff"};color:${if (dark) "#ece6f0" else "#1c1b1f"};font-family:system-ui,sans-serif}#chart-viewport{position:relative;width:100%}#chart{box-sizing:border-box;padding:${if (borderless) 0 else 12}px}#chart>svg{display:block;margin:auto}#chart a{pointer-events:none}</style>
     </head><body><div id="chart-viewport"><div id="chart"></div></div>
-    <script id="chart-data" type="application/json">${chartPayloadJson(document, dark, fullscreen)}</script>
+    <script id="chart-data" type="application/json">${chartPayloadJson(document, dark, fullscreen, borderless)}</script>
     ${if (document.engine == "circuit") "<script src=\"circuit-symbols.js\"></script>" else ""}
     <script src="${if (document.engine == "circuit") "circuit.js" else "${document.engine}.min.js"}"></script><script src="renderer.js"></script>
     </body></html>
@@ -103,6 +103,6 @@ internal fun chartHtml(document: ChartDocument, dark: Boolean, fullscreen: Boole
 internal fun chartToolResult(args: JSONObject): String {
     val chart = ChartDocument.create(args.getString("engine"), args.getString("source"), args.optString("title"))
     return JSONObject().put("status", "prepared").put("markdown", chart.markdown())
-        .put("note", "Embed the markdown value verbatim in your answer where the chart belongs. Lyra renders it inline with save and fullscreen controls. If rendering reports an error, correct the source. Do not return an image link or wrap the chart fence in another code fence.")
+        .put("note", "Embed the markdown value verbatim in your answer where the chart belongs. Lyra renders it inline. If rendering reports an error, correct the source. Do not return an image link or wrap the chart fence in another code fence.")
         .toString()
 }

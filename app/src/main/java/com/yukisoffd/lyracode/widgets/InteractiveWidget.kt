@@ -6,7 +6,6 @@ import android.widget.FrameLayout
 import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Fullscreen
@@ -32,6 +31,8 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.yukisoffd.lyracode.AuditDetailWindow
 import com.yukisoffd.lyracode.LocalNavigationSwipeGuard
 import com.yukisoffd.lyracode.LocalPreviewVisible
+import com.yukisoffd.lyracode.LocalBorderlessComponents
+import com.yukisoffd.lyracode.RichPreviewSurface
 import com.yukisoffd.lyracode.blockNavigationRevealOnTouch
 import com.yukisoffd.lyracode.previewLoadingHeight
 import com.yukisoffd.lyracode.R
@@ -115,9 +116,9 @@ internal fun InteractiveFence(language: String, source: String, closed: Boolean,
     }
     val loading = !closed || !visible || (file && html == null && error == null)
     val reserved = previewLoadingHeight(source, loading)
-    Surface(modifier = Modifier.fillMaxWidth().then(reserved).onGloballyPositioned {
+    RichPreviewSurface(Modifier.fillMaxWidth().then(reserved).onGloballyPositioned {
         if (!visible && !it.boundsInWindow().isEmpty) visible = true
-    }, shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
+    }) {
         val invalid = when {
             !closed && !streaming -> "Missing closing Markdown fence."
             !closed -> null
@@ -150,7 +151,7 @@ internal fun InteractiveFence(language: String, source: String, closed: Boolean,
 private fun WidgetError(reason: String, repair: ((String) -> Boolean)?) {
     Column(Modifier.padding(12.dp)) {
         Text(reason, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-        if (repair != null) {
+        if (repair != null && !LocalBorderlessComponents.current) {
             var sent by remember(reason) { mutableStateOf(false) }
             TextButton(onClick = { sent = repair(reason) }, enabled = !sent) { Text(uiText(R.string.widget_repair)) }
         }
@@ -160,7 +161,8 @@ private fun WidgetError(reason: String, repair: ((String) -> Boolean)?) {
 @Composable
 private fun WidgetPage(source: String, title: String, modifier: Modifier = Modifier,
                        dynamicHeight: Boolean = false, standaloneClose: (() -> Unit)? = null, onRepair: ((String) -> Boolean)? = null) {
-    key(source) {
+    val borderless = standaloneClose == null && LocalBorderlessComponents.current
+    key(source, borderless) {
         val context = LocalContext.current
         val configuration = LocalConfiguration.current
         val compactHeight = (configuration.screenHeightDp * 0.55f).toInt().coerceIn(80, 420)
@@ -174,7 +176,7 @@ private fun WidgetPage(source: String, title: String, modifier: Modifier = Modif
         var full by remember { mutableStateOf(false) }
         val updateHeight by rememberUpdatedState<(Int) -> Unit> { if (!full) height = it }
         val view = remember(context) {
-            runCatching { WidgetWebView(context, source, onHeight = { updateHeight(it) },
+            runCatching { WidgetWebView(context, source, borderless = borderless, onHeight = { updateHeight(it) },
                 onScrollEdges = { scrollEdges = it }, onError = { error = it }) }
         }
         val web = view.getOrNull()
@@ -190,7 +192,7 @@ private fun WidgetPage(source: String, title: String, modifier: Modifier = Modif
         }
         @Composable fun panel(expanded: Boolean, close: () -> Unit) {
             Column(if (expanded) modifier.fillMaxSize() else modifier.fillMaxWidth()) {
-                Row(Modifier.fillMaxWidth().padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (expanded || !borderless) Row(Modifier.fillMaxWidth().padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (title.isEmpty()) Spacer(Modifier.weight(1f))
                     else Text(title, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
                         style = MaterialTheme.typography.labelLarge)
@@ -208,7 +210,7 @@ private fun WidgetPage(source: String, title: String, modifier: Modifier = Modif
                             (web.parent as? ViewGroup)?.removeView(web)
                             addView(web, FrameLayout.LayoutParams(-1, -1))
                         } }, onRelease = { it.removeAllViews() })
-                        if (!expanded) {
+                        if (!expanded && !borderless) {
                             val shade = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f)
                             if ((scrollEdges and 1) != 0) Spacer(Modifier.fillMaxWidth().height(10.dp).align(Alignment.TopCenter)
                                 .background(Brush.verticalGradient(listOf(shade, Color.Transparent))))

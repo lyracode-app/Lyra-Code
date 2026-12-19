@@ -37,7 +37,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
@@ -101,7 +100,8 @@ internal fun ChartBlock(language: String, source: String) {
     val scope = rememberCoroutineScope()
     val navigationSwipeGuard = LocalNavigationSwipeGuard.current
     val dark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
-    val state = remember(document, dark) { ChartRenderState() }
+    val borderless = LocalBorderlessComponents.current
+    val state = remember(document, dark, borderless) { ChartRenderState() }
     var fullscreen by remember(document) { mutableStateOf(false) }
     var showSource by remember(document) { mutableStateOf(false) }
     var pendingBytes by remember { mutableStateOf<ByteArray?>(null) }
@@ -135,9 +135,9 @@ internal fun ChartBlock(language: String, source: String) {
         }
     }
     val title = document?.title?.ifBlank { uiText(R.string.chart_title) } ?: uiText(R.string.chart_title)
-    Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.fillMaxWidth()) {
+    RichPreviewSurface(Modifier.fillMaxWidth()) {
         Column {
-            ChartToolbar(title, document, state, saving || pendingBytes != null, save,
+            if (!borderless) ChartToolbar(title, document, state, saving || pendingBytes != null, save,
                 onCopy = { clipboard.setText(AnnotatedString(document?.source ?: source)) },
                 onSource = { showSource = !showSource }, onFullscreen = { fullscreen = true })
             if (document != null) {
@@ -146,7 +146,7 @@ internal fun ChartBlock(language: String, source: String) {
                 Text(uiText(R.string.chart_render_failed, parsed.exceptionOrNull()?.message.orEmpty()),
                     Modifier.padding(12.dp), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
             }
-            if (showSource || document == null) {
+            if ((showSource && !borderless) || document == null) {
                 Text(document?.source ?: source, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier.fillMaxWidth().heightIn(max = 280.dp)
                         .blockNavigationRevealOnTouch(navigationSwipeGuard).verticalScroll(rememberScrollState())
@@ -218,14 +218,15 @@ private fun ChartPreview(
     document: ChartDocument, dark: Boolean, state: ChartRenderState,
     onSave: (String, ByteArray) -> Unit, modifier: Modifier = Modifier, fullscreen: Boolean = false,
 ) {
-    var heightDp by androidx.compose.runtime.saveable.rememberSaveable(document, dark, fullscreen) { mutableStateOf(240f) }
+    val borderless = !fullscreen && LocalBorderlessComponents.current
+    var heightDp by androidx.compose.runtime.saveable.rememberSaveable(document, dark, fullscreen, borderless) { mutableStateOf(240f) }
     val save by rememberUpdatedState(onSave)
     val navigationSwipeGuard = LocalNavigationSwipeGuard.current
     Box(modifier = modifier.then(if (fullscreen) Modifier.fillMaxSize() else Modifier.fillMaxWidth().height(heightDp.dp))
         .blockNavigationRevealOnTouch(navigationSwipeGuard)) {
         key(state) {
             AndroidView(modifier = Modifier.fillMaxSize(), factory = { context ->
-                createChartWebView(context, document, dark, fullscreen,
+                createChartWebView(context, document, dark, fullscreen, borderless,
                     onReady = { height -> state.ready = true; heightDp = height; state.error = "" },
                     onError = { error -> state.error = error; state.ready = false },
                     onExport = { format, bytes ->
@@ -270,12 +271,13 @@ internal class ChartBridge(
 /** Assets are served from a private HTTPS origin; all other resource requests are blocked. */
 internal fun createChartWebView(
     context: Context, document: ChartDocument, dark: Boolean, fullscreen: Boolean = false,
+    borderless: Boolean = false,
     onReady: (Float) -> Unit, onError: (String) -> Unit,
     onExport: (String, ByteArray) -> Unit, onExportError: (String) -> Unit,
 ): WebView = WebView(context).apply {
     val bridge = ChartBridge(onReady, onError, onExport, onExportError)
     val pageUrl = CHART_ASSET_ORIGIN + "chart.html"
-    val pageBytes = chartHtml(document, dark, fullscreen).toByteArray(Charsets.UTF_8)
+    val pageBytes = chartHtml(document, dark, fullscreen, borderless).toByteArray(Charsets.UTF_8)
     tag = bridge
     settings.javaScriptEnabled = true
     settings.allowFileAccess = false
@@ -289,7 +291,7 @@ internal fun createChartWebView(
     settings.useWideViewPort = true
     settings.loadWithOverviewMode = true
     settings.textZoom = 100
-    setBackgroundColor(if (dark) android.graphics.Color.rgb(28, 27, 31) else android.graphics.Color.WHITE)
+    setBackgroundColor(if (borderless) android.graphics.Color.TRANSPARENT else if (dark) android.graphics.Color.rgb(28, 27, 31) else android.graphics.Color.WHITE)
     addJavascriptInterface(bridge, "LyraChart")
     webChromeClient = object : WebChromeClient() {
         override fun onConsoleMessage(message: ConsoleMessage): Boolean {

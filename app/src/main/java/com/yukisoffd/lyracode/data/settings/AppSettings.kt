@@ -19,7 +19,7 @@ import java.io.File
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.TimeUnit
-import java.util.zip.ZipInputStream
+import java.io.InputStream
 
 
 class AppSettings(context: Context) {
@@ -666,6 +666,10 @@ class AppSettings(context: Context) {
             plainPrefs.getString(KEY_FOLDED_REPLIES, FOLDED_REPLIES_ANSWERS).orEmpty(),
         )
         set(value) = plainPrefs.edit().putString(KEY_FOLDED_REPLIES, normalizeFoldedReplies(value)).apply()
+    var borderlessComponents: Boolean
+        get() = plainPrefs.getBoolean(KEY_BORDERLESS_COMPONENTS, false)
+        set(value) = plainPrefs.edit().putBoolean(KEY_BORDERLESS_COMPONENTS, value).apply()
+
     var chatBackgroundPath: String?
         get() = plainPrefs.getString(KEY_CHAT_BACKGROUND_PATH, null)
         set(value) = plainPrefs.edit().putString(KEY_CHAT_BACKGROUND_PATH, value).apply()
@@ -1066,54 +1070,65 @@ class AppSettings(context: Context) {
 
     fun selectedProfile(): ApiProfile = profiles().firstOrNull { it.id == selectedApiProfileId } ?: profiles().first()
 
-    fun installedSkills(): List<SkillPack> {
+    fun installedSkills(): List<SkillPack> = synchronized(SkillFilesLock) {
         val enabledIds = enabledSkillIds()
-        return skillsRoot().listFiles()
-            ?.filter { it.isDirectory }
-            ?.mapNotNull { dir ->
-                val id = dir.name
-                val skillFile = findSkillFile(dir) ?: return@mapNotNull null
-                val meta = parseSkillMeta(skillFile.readText())
-                val name = File(dir, SKILL_NAME_FILE).takeIf { it.exists() }?.readText()?.trim().orEmpty()
-                    .ifBlank { meta.first }
-                    .ifBlank { id }
-                val description = File(dir, SKILL_DESCRIPTION_FILE).takeIf { it.exists() }?.readText()?.trim().orEmpty()
-                    .ifBlank { meta.second }
-                val fileCount = dir.walkTopDown().count { it.isFile && it.name !in setOf(SKILL_NAME_FILE, SKILL_DESCRIPTION_FILE) }
-                SkillPack(id, name, description, enabled = id in enabledIds, fileCount = fileCount)
-            }
-            ?.sortedBy { it.name.lowercase() }
-            .orEmpty()
+        skillsRoot().listFiles().orEmpty()
+            .filter { it.isDirectory && !it.name.endsWith(".tmp") }
+            .mapNotNull { dir -> inspectSkill(dir, dir.name, dir.name in enabledIds) }
+            .sortedBy { it.name.lowercase() }
+    }
+
+    private fun installSkillStream(
+        source: String, stream: InputStream, zip: Boolean, replaceId: String? = null,
+        name: String? = null, description: String? = null,
+    ): SkillPack {
+        val id = replaceId?.let { skillDir(it).name } ?: UUID.randomUUID().toString()
+        val skill = installSkill(skillsRoot(), id, source, stream, zip, replaceId != null, name, description)
+        if (replaceId == null) setSkillEnabled(id, true)
+        return skill.copy(enabled = id in enabledSkillIds())
     }
 
     fun importSkillFile(uri: Uri): Result<SkillPack> = runCatching {
-        val sourceName = displayName(uri).ifBlank { "Skill" }
-        val bytes = appContext.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-            ?: error("无法读取 Skills 文件")
-        if (sourceName.endsWith(".zip", ignoreCase = true) || bytes.isZipBytes()) {
-            installSkillZip(sourceName.removeSuffix(".zip").ifBlank { "Skill" }, bytes)
-        } else {
-            installSkillMarkdown(sourceName, String(bytes, Charsets.UTF_8))
+        val source = displayName(uri)
+        val input = appContext.contentResolver.openInputStream(uri) ?: error("无法读取 Skills 文件")
+        input.buffered().use {
+            it.mark(2)
+            val zip = it.read() == 'P'.code && it.read() == 'K'.code
+            it.reset()
+            require(zip || source.isMarkdownName() || source.endsWith(".zip", true)) { "请选择 ZIP 或 Markdown 文件" }
+            installSkillStream(source, it, zip || source.endsWith(".zip", true))
         }
     }
 
     fun importSkillZip(uri: Uri): Result<SkillPack> = importSkillFile(uri)
 
     fun importSkillMarkdown(sourceName: String, skillText: String): Result<SkillPack> = runCatching {
-        installSkillMarkdown(sourceName.ifBlank { "SKILL.md" }, skillText)
+        installSkillStream(sourceName, skillText.byteInputStream(), zip = false)
     }
 
-    fun importSkillRepository(repositoryUrl: String): Result<SkillPack> = runCatching {
-        val candidates = skillRepositoryCandidates(repositoryUrl.trim())
-        require(candidates.isNotEmpty()) { "无法识别仓库链接，请输入 GitHub、Gitee、GitLab 仓库链接、zip 链接或 SKILL.md 原始链接" }
+    fun importSkillZipBytes(sourceName: String, bytes: ByteArray): Result<SkillPack> = runCatching {
+        installSkillStream(sourceName, ByteArrayInputStream(bytes), zip = true)
+    }
+
+    fun importSkillRepository(
+        repositoryUrl: String, replaceId: String? = null, name: String? = null, description: String? = null,
+        client: OkHttpClient = skillImportClient, directZip: Boolean = false,
+    ): Result<SkillPack> = runCatching {
+        val url = repositoryUrl.trim()
+        require(url.startsWith("http://", true) || url.startsWith("https://", true)) { "Invalid Skill URL" }
+        val candidates = if (directZip) {
+            listOf(SkillImportCandidate(url, url.substringBefore('?').substringAfterLast('/'), true))
+        } else skillRepositoryCandidates(url).ifEmpty {
+            listOf(SkillImportCandidate(url, "Skill.zip", true))
+        }
         var lastError: Throwable? = null
         for (candidate in candidates) {
             val result = runCatching {
-                val bytes = downloadSkillBytes(candidate.url)
-                if (candidate.isZip) {
-                    installSkillZip(candidate.sourceName, bytes)
-                } else {
-                    installSkillMarkdown(candidate.sourceName, String(bytes, Charsets.UTF_8))
+                val request = Request.Builder().url(candidate.url).header("User-Agent", "Lyra-Code").build()
+                client.newCall(request).execute().use { response ->
+                    require(response.isSuccessful) { "下载失败 ${response.code}: ${candidate.url}" }
+                    val body = response.body ?: error("下载内容为空")
+                    installSkillStream(candidate.sourceName, body.byteStream(), candidate.isZip, replaceId, name, description)
                 }
             }
             result.onSuccess { return@runCatching it }
@@ -1122,93 +1137,19 @@ class AppSettings(context: Context) {
         throw lastError ?: IllegalArgumentException("导入仓库失败")
     }
 
-    fun importSkillZipBytes(sourceName: String, bytes: ByteArray): Result<SkillPack> = runCatching {
-        installSkillZip(sourceName.removeSuffix(".zip").ifBlank { "Skill" }, bytes)
-    }
-
-    private fun installSkillMarkdown(sourceName: String, skillText: String): SkillPack {
-        val text = skillText.trim()
-        require(text.isNotBlank()) { "SKILL.md 内容不能为空" }
-        val id = newId()
-        val tempDir = File(skillsRoot(), "$id.tmp").also { it.mkdirs() }
-        runCatching {
-            File(tempDir, "SKILL.md").writeText(text)
-            val meta = parseSkillMeta(text)
-            val name = meta.first.ifBlank { sourceName.removeSuffix(".md").ifBlank { "Skill" } }
-            File(tempDir, SKILL_NAME_FILE).writeText(name)
-            File(tempDir, SKILL_DESCRIPTION_FILE).writeText(meta.second)
-            val finalDir = File(skillsRoot(), id)
-            if (finalDir.exists()) finalDir.deleteRecursively()
-            require(tempDir.renameTo(finalDir)) { "保存 Skill 失败" }
-            setSkillEnabled(id, true)
-            return SkillPack(id, name, meta.second, enabled = true, fileCount = 1)
-        }.onFailure {
-            tempDir.deleteRecursively()
-            throw it
-        }
-        error("保存 Skill 失败")
-    }
-
-    private fun installSkillZip(sourceName: String, bytes: ByteArray): SkillPack {
-        val id = newId()
-        val tempDir = File(skillsRoot(), "$id.tmp").also { it.mkdirs() }
-        var count = 0
-        var totalBytes = 0
-        var skillFileRelativePath = ""
-        runCatching {
-            ByteArrayInputStream(bytes).use { input ->
-                ZipInputStream(input).use { zip ->
-                    while (true) {
-                        val entry = zip.nextEntry ?: break
-                        val safePath = safeZipPath(entry.name)
-                        if (!entry.isDirectory && safePath != null) {
-                            val bytes = zip.readBytes()
-                            totalBytes += bytes.size
-                            require(totalBytes <= MAX_SKILL_TOTAL_BYTES) { "Skills 包总大小超过 ${MAX_SKILL_TOTAL_BYTES / 1024 / 1024}MB" }
-                            val output = File(tempDir, safePath)
-                            output.parentFile?.mkdirs()
-                            output.writeBytes(bytes)
-                            count++
-                            if (safePath.substringAfterLast('/').equals("SKILL.md", ignoreCase = true)) {
-                                skillFileRelativePath = safePath
-                            }
-                        }
-                        zip.closeEntry()
-                    }
-                }
-            }
-            require(count > 0) { "Skills 压缩包为空" }
-            require(skillFileRelativePath.isNotBlank()) { "Skills 压缩包必须包含 SKILL.md" }
-        }.onFailure {
-            tempDir.deleteRecursively()
-            throw it
-        }
-        val meta = parseSkillMeta(File(tempDir, skillFileRelativePath).readText())
-        val name = meta.first.ifBlank { sourceName }
-        File(tempDir, SKILL_NAME_FILE).writeText(name)
-        File(tempDir, SKILL_DESCRIPTION_FILE).writeText(meta.second)
-        val finalDir = File(skillsRoot(), id)
-        if (finalDir.exists()) finalDir.deleteRecursively()
-        tempDir.renameTo(finalDir)
-        setSkillEnabled(id, true)
-        return SkillPack(id, name, meta.second, enabled = true, fileCount = count)
-    }
-
-    fun setSkillEnabled(id: String, enabled: Boolean) {
+    fun setSkillEnabled(id: String, enabled: Boolean) = synchronized(SkillFilesLock) {
         val ids = enabledSkillIds().toMutableSet()
-        if (enabled) ids += id else ids -= id
+        if (enabled) ids.add(id) else ids.remove(id)
         plainPrefs.edit().putStringSet(KEY_ENABLED_SKILLS, ids).apply()
     }
 
-    fun deleteSkill(id: String) {
-        File(skillsRoot(), id).takeIf { it.parentFile == skillsRoot() }?.deleteRecursively()
+    fun deleteSkill(id: String) = synchronized(SkillFilesLock) {
+        skillDir(id).deleteRecursively()
         setSkillEnabled(id, false)
     }
 
-    fun updateSkillMeta(id: String, name: String? = null, description: String? = null) {
-        val dir = skillDir(id)
-        name?.trim()?.takeIf { it.isNotBlank() }?.let { File(dir, SKILL_NAME_FILE).writeText(it) }
-        description?.trim()?.takeIf { it.isNotBlank() }?.let { File(dir, SKILL_DESCRIPTION_FILE).writeText(it) }
+    fun updateSkillMeta(id: String, name: String? = null, description: String? = null) = synchronized(SkillFilesLock) {
+        writeSkillMeta(skillDir(id), name, description)
     }
 
     fun activeSkillsPrompt(forcedSkillIds: Collection<String> = emptyList()): String {
@@ -1220,21 +1161,20 @@ class AppSettings(context: Context) {
         return buildString {
             appendLine("enabled_skills=[")
             skills.forEach { skill ->
-                appendLine("""  {"id":"${skill.id}","name":"${escapeSkillJson(skill.name)}","description":"${escapeSkillJson(skill.description)}","file_count":${skill.fileCount}},""")
+                appendLine("""  {"id":"${skill.id}","name":"${escapeSkillJson(skill.name)}","description":"${escapeSkillJson(skill.description)}","entry_path":"${escapeSkillJson(skill.entryPath)}","file_count":${skill.fileCount}},""")
             }
             appendLine("]")
             if (forcedIds.isNotEmpty()) {
                 appendLine("forced_skill_ids=[${forcedIds.joinToString(",") { "\"${escapeSkillJson(it)}\"" }}]")
-                appendLine("The user explicitly selected forced_skill_ids for this request. You must inspect each forced Skill with list_skill_files/read_skill_file, starting from SKILL.md, and apply relevant instructions unless impossible. If a forced Skill cannot be applied, briefly explain why.")
+                appendLine("The user explicitly selected forced_skill_ids for this request. You must inspect each forced Skill with list_skill_files/read_skill_file, starting from the listed entry_path, and apply relevant instructions unless impossible. If a forced Skill cannot be applied, briefly explain why.")
             } else {
-                appendLine("Use Skills as optional capability references only. First judge relevance from name/description. If a Skill seems useful, call list_skill_files/read_skill_file to inspect SKILL.md and required files. Do not load every Skill blindly. Some Skills may assume desktop/cloud tools unavailable on Android/Termux; adapt them to Lyra Code's Android environment and current tool limits.")
+                appendLine("Use Skills as optional capability references only. First judge relevance from name/description. If a Skill seems useful, call list_skill_files/read_skill_file to inspect entry_path and required files. Do not load every Skill blindly. Some Skills may assume desktop/cloud tools unavailable on Android/Termux; adapt them to Lyra Code's Android environment and current tool limits.")
             }
         }
     }
     fun listSkillFiles(id: String): Result<String> = runCatching {
         val root = skillDir(id)
-        root.walkTopDown()
-            .filter { it.isFile && it.name !in setOf(SKILL_NAME_FILE, SKILL_DESCRIPTION_FILE) }
+        skillFiles(root)
             .map { it.relativeTo(root).invariantSeparatorsPath }
             .sorted()
             .joinToString("\n")
@@ -1243,11 +1183,16 @@ class AppSettings(context: Context) {
 
     fun readSkillFile(id: String, path: String): Result<String> = runCatching {
         val root = skillDir(id)
-        val target = File(root, path.trim().trimStart('/', '\\')).canonicalFile
-        require(target.path.startsWith(root.canonicalPath)) { "Skill 文件路径越界" }
+        val target = skillSource(root, path)
         require(target.isFile) { "Skill 文件不存在: $path" }
         require(target.length() <= MAX_SKILL_READ_BYTES) { "Skill 文件超过 ${MAX_SKILL_READ_BYTES / 1024}KB，请读取更小的文件" }
         target.readText()
+    }
+
+    internal fun openSkillFile(id: String, path: String): InputStream = synchronized(SkillFilesLock) {
+        val file = skillSource(skillDir(id), path)
+        require(file.isFile) { "Skill 文件不存在: $path" }
+        file.inputStream()
     }
 
 
@@ -1609,6 +1554,7 @@ class AppSettings(context: Context) {
             .put("memories", JSONArray().also { array -> memories().forEach { array.put(memoryJson(it)) } })
             .put("streamingAnimationMode", streamingAnimationMode)
             .put("foldedReplies", foldedReplies)
+            .put("borderlessComponents", borderlessComponents)
             .put("chatBackgroundPath", chatBackgroundPath.orEmpty())
             .put("chatBackgroundMaskOpacity", chatBackgroundMaskOpacity.toDouble())
             .put("hideTermuxPermissionHint", hideTermuxPermissionHint)
@@ -1752,6 +1698,7 @@ class AppSettings(context: Context) {
             messages += appContext.getString(R.string.backup_import_memories, imported.size)
         }
         root.optString("streamingAnimationMode").takeIf { it.isNotBlank() }?.let { streamingAnimationMode = it }
+        if (root.has("borderlessComponents")) borderlessComponents = root.optBoolean("borderlessComponents")
         root.optString("foldedReplies").takeIf { it.isNotBlank() }?.let { foldedReplies = it }
         root.optString("chatBackgroundPath").takeIf { it.isNotBlank() }?.let { chatBackgroundPath = it }
         if (root.has("chatBackgroundMaskOpacity")) {
@@ -2511,6 +2458,7 @@ class AppSettings(context: Context) {
         private const val MAX_MEMORY_PROMPT_CHARS = 24_000
         private const val KEY_CHAT_BACKGROUND_PATH = "chat_background_path"
         private const val KEY_STREAMING_ANIMATION_MODE = "streaming_animation_mode"
+        private const val KEY_BORDERLESS_COMPONENTS = "borderless_components"
         private const val KEY_FOLDED_REPLIES = "folded_replies"
         private const val KEY_CHAT_BACKGROUND_MASK_OPACITY = "chat_background_mask_opacity"
         private const val DEFAULT_CHAT_BACKGROUND_MASK_OPACITY = 0.58f
@@ -2538,10 +2486,7 @@ class AppSettings(context: Context) {
         private const val KEY_EMAIL_SERVERS = "email_servers"
         private const val KEY_WEBDAV_SERVERS = "webdav_servers"
         private const val KEY_FILE_TRANSFER_SERVERS = "file_transfer_servers"
-        private const val SKILL_NAME_FILE = "_name.txt"
-        private const val SKILL_DESCRIPTION_FILE = "_description.txt"
         private const val MAX_SKILL_READ_BYTES = 256 * 1024
-        private const val MAX_SKILL_TOTAL_BYTES = 8 * 1024 * 1024
         private const val DEFAULT_ENDPOINT = "https://api.openai.com/v1/chat/completions"
         private const val DEFAULT_BASE_URL = "https://api.openai.com/v1"
         private const val DEFAULT_MODEL = "gpt-4o-mini"
@@ -2658,7 +2603,7 @@ class AppSettings(context: Context) {
 
     private fun skillDir(id: String): File {
         val root = File(skillsRoot(), id).canonicalFile
-        require(root.parentFile == skillsRoot().canonicalFile && root.isDirectory) { "Skill 不存在: $id" }
+        require(root.name == id && root.parentFile == skillsRoot().canonicalFile && root.isDirectory) { "Skill 不存在: $id" }
         return root
     }
 
@@ -2667,16 +2612,6 @@ class AppSettings(context: Context) {
         return appContext.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
             if (it.moveToFirst()) it.getString(0) else null
         } ?: uri.lastPathSegment ?: "Skill.zip"
-    }
-
-    private fun safeZipPath(raw: String): String? {
-        val normalized = raw.replace('\\', '/').trim('/')
-        if (normalized.isBlank()) return null
-        val parts = normalized.split('/').filter { it.isNotBlank() }
-        if (parts.any { it == "." || it == ".." }) return null
-        return parts.joinToString("/") { part ->
-            part.replace(Regex("""[^A-Za-z0-9._ -]"""), "_").take(96).ifBlank { "_" }
-        }
     }
 
     private data class SkillImportCandidate(
@@ -2689,7 +2624,7 @@ class AppSettings(context: Context) {
         if (rawUrl.isBlank()) return emptyList()
         val directSource = rawUrl.substringBefore('?').substringAfterLast('/').ifBlank { "Skill" }
         if (rawUrl.substringBefore('?').endsWith(".zip", ignoreCase = true)) {
-            return listOf(SkillImportCandidate(rawUrl, directSource.removeSuffix(".zip"), isZip = true))
+            return listOf(SkillImportCandidate(rawUrl, directSource, isZip = true))
         }
         val uri = runCatching { Uri.parse(rawUrl) }.getOrNull() ?: return emptyList()
         val host = uri.host.orEmpty().lowercase()
@@ -2749,11 +2684,8 @@ class AppSettings(context: Context) {
             val index = markerIndex(*markers)
             return if (index >= 0) segments.drop(index + 2).joinToString("/") else ""
         }
-        if (host == "raw.githubusercontent.com" && segments.size >= 4 && rawUrl.substringBefore('?').endsWith("SKILL.md", ignoreCase = true)) {
-            return listOf(SkillImportCandidate(rawUrl, "SKILL.md", isZip = false))
-        }
-        if (rawUrl.substringBefore('?').endsWith("SKILL.md", ignoreCase = true) && host !in setOf("github.com", "gitee.com", "gitlab.com")) {
-            return listOf(SkillImportCandidate(rawUrl, "SKILL.md", isZip = false))
+        if (directSource.isMarkdownName() && (host !in setOf("github.com", "gitee.com", "gitlab.com") || "raw" in segments)) {
+            return listOf(SkillImportCandidate(rawUrl, directSource, isZip = false))
         }
         fun githubCandidates(): List<SkillImportCandidate> {
             if (segments.size < 2) return emptyList()
@@ -2761,9 +2693,9 @@ class AppSettings(context: Context) {
             val repo = cleanRepo(segments[1])
             val branches = orderedBranches(branchAfter("tree", "blob"), githubDefaultBranch(owner, repo))
             val filePath = explicitFilePath("blob")
-            if (filePath.endsWith("SKILL.md", ignoreCase = true)) {
+            if (filePath.isMarkdownName()) {
                 return branches.map { branch ->
-                    SkillImportCandidate("https://raw.githubusercontent.com/$owner/$repo/$branch/$filePath", "SKILL.md", isZip = false)
+                    SkillImportCandidate("https://raw.githubusercontent.com/$owner/$repo/$branch/$filePath", directSource, isZip = false)
                 }
             }
             return branches.map { branch ->
@@ -2776,9 +2708,9 @@ class AppSettings(context: Context) {
             val repo = cleanRepo(segments[1])
             val branches = orderedBranches(branchAfter("tree", "blob"), giteeDefaultBranch(owner, repo))
             val filePath = explicitFilePath("blob")
-            if (filePath.endsWith("SKILL.md", ignoreCase = true)) {
+            if (filePath.isMarkdownName()) {
                 return branches.map { branch ->
-                    SkillImportCandidate("https://gitee.com/$owner/$repo/raw/$branch/$filePath", "SKILL.md", isZip = false)
+                    SkillImportCandidate("https://gitee.com/$owner/$repo/raw/$branch/$filePath", directSource, isZip = false)
                 }
             }
             return branches.map { branch ->
@@ -2794,9 +2726,9 @@ class AppSettings(context: Context) {
             val branch = if (dashIndex >= 0 && segments.getOrNull(dashIndex + 1) in setOf("tree", "blob")) segments.getOrNull(dashIndex + 2) else null
             val subPath = if (dashIndex >= 0) segments.drop(dashIndex + 3).joinToString("/") else ""
             val branches = orderedBranches(branch, gitlabDefaultBranch(path))
-            if (dashIndex >= 0 && segments.getOrNull(dashIndex + 1) == "blob" && subPath.endsWith("SKILL.md", ignoreCase = true)) {
+            if (dashIndex >= 0 && segments.getOrNull(dashIndex + 1) == "blob" && subPath.isMarkdownName()) {
                 return branches.map { item ->
-                    SkillImportCandidate("https://gitlab.com/$path/-/raw/$item/$subPath", "SKILL.md", isZip = false)
+                    SkillImportCandidate("https://gitlab.com/$path/-/raw/$item/$subPath", directSource, isZip = false)
                 }
             }
             return branches.map { item ->
@@ -2809,40 +2741,6 @@ class AppSettings(context: Context) {
             host == "gitlab.com" || host.endsWith(".gitlab.com") -> gitlabCandidates()
             else -> emptyList()
         }
-    }
-
-    private fun downloadSkillBytes(url: String): ByteArray {
-        val request = Request.Builder()
-            .url(url)
-            .header("User-Agent", "Lyra-Code")
-            .get()
-            .build()
-        skillImportClient.newCall(request).execute().use { response ->
-            require(response.isSuccessful) { "下载失败 ${response.code}: $url" }
-            return response.body?.bytes() ?: error("下载内容为空")
-        }
-    }
-
-    private fun ByteArray.isZipBytes(): Boolean {
-        return size >= 2 && this[0] == 0x50.toByte() && this[1] == 0x4B.toByte()
-    }
-
-    private fun findSkillFile(dir: File): File? {
-        return dir.walkTopDown().firstOrNull { it.isFile && it.name.equals("SKILL.md", ignoreCase = true) }
-    }
-
-    private fun parseSkillMeta(skillText: String): Pair<String, String> {
-        val frontMatter = if (skillText.trimStart().startsWith("---")) {
-            skillText.substringAfter("---").substringBefore("---")
-        } else {
-            skillText.lineSequence().take(20).joinToString("\n")
-        }
-        fun field(name: String): String {
-            val match = Regex("""(?m)^\s*$name\s*:\s*(.+?)\s*$""").find(frontMatter) ?: return ""
-            return match.groupValues[1].trim().trim('"', '\'')
-        }
-        val fallbackHeading = Regex("""(?m)^#\s+(.+)$""").find(skillText)?.groupValues?.getOrNull(1).orEmpty()
-        return field("name").ifBlank { fallbackHeading } to field("description")
     }
 
     private fun escapeSkillJson(value: String): String {

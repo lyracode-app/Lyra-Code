@@ -66,8 +66,9 @@
         chart.resize();
       }
     } else {
-      var width = diagramSize ? diagramSize.width + 24 : Math.max(600, availableWidth);
-      var height = diagramSize ? diagramSize.height + 24 : 360;
+      var padding = payload.borderless ? 0 : 24;
+      var width = diagramSize ? diagramSize.width + padding : Math.max(600, availableWidth);
+      var height = diagramSize ? diagramSize.height + padding : 360;
       host.style.width = width + 'px';
       host.style.height = height + 'px';
       if (chart) chart.resize();
@@ -187,7 +188,7 @@
     }
     var option = JSON.parse(payload.source);
     option.animation = false;
-    option.backgroundColor = background;
+    option.backgroundColor = payload.borderless ? 'transparent' : background;
     // Tooltips use SVG text; AI-provided labels cannot become HTML.
     function textTooltip(value) {
       if (Array.isArray(value)) return value.forEach(textTooltip);
