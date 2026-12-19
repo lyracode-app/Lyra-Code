@@ -31,8 +31,9 @@ internal enum class AndroidInstallMode(val displayName: String) {
 internal data class AndroidInstallAttempt(
     val mode: AndroidInstallMode?,
     val diagnostics: List<String>,
+    val unconfirmed: Boolean = false,
 ) {
-    val installed: Boolean get() = mode != null
+    val installed: Boolean get() = mode != null && !unconfirmed
 }
 
 internal fun isAndroidPackageFile(file: File): Boolean =
@@ -52,20 +53,19 @@ internal class AndroidPackageInstaller(
         try {
             val packageName = expectedPackageName?.takeIf { Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q }
             val command = buildPackageManagerInstallCommand(prepared.files, packageName)
+            val isUpdate = expectedPackageName != null
             if (settings.requestRootAccess) {
-                val result = systemExecutor.executeRoot(command, INSTALL_TIMEOUT_SECONDS, allowShellFallback = false)
-                if (result.isSuccessfulPackageInstall()) {
-                    return@withContext AndroidInstallAttempt(AndroidInstallMode.ROOT, diagnostics)
-                }
-                diagnostics += result.diagnostic("Root")
+                tryPackageInstall(AndroidInstallMode.ROOT, diagnostics, isUpdate) { beforeDispatch ->
+                    systemExecutor.executeRoot(
+                        command, INSTALL_TIMEOUT_SECONDS, allowShellFallback = false, beforeDispatch = beforeDispatch,
+                    )
+                }?.let { return@withContext it }
             }
 
             if (settings.requestShellAccess && systemExecutor.hasShellPermission()) {
-                val result = systemExecutor.executeShell(command, INSTALL_TIMEOUT_SECONDS)
-                if (result.isSuccessfulPackageInstall()) {
-                    return@withContext AndroidInstallAttempt(AndroidInstallMode.SHELL, diagnostics)
-                }
-                diagnostics += result.diagnostic("Shell")
+                tryPackageInstall(AndroidInstallMode.SHELL, diagnostics, isUpdate) { beforeDispatch ->
+                    systemExecutor.executeShell(command, INSTALL_TIMEOUT_SECONDS, beforeDispatch)
+                }?.let { return@withContext it }
             }
 
             if (termuxExecutor != null && termuxExecutor.isTermuxInstalled() && termuxExecutor.hasRunCommandPermission()) {
@@ -265,9 +265,30 @@ internal fun buildAdbInstallCommand(files: List<File>): String {
         files.joinToString(" ") { shellQuotePackagePath(it.absolutePath) }
 }
 
-private fun SystemCommandResult.isSuccessfulPackageInstall(): Boolean {
-    val output = "$stdout\n$stderr"
-    return ok && output.lineSequence().any { it.trim().equals("Success", ignoreCase = true) }
+// A null result allows the caller to try the next installer.
+internal suspend fun tryPackageInstall(
+    mode: AndroidInstallMode,
+    diagnostics: MutableList<String>,
+    isUpdate: Boolean,
+    execute: suspend (beforeDispatch: suspend () -> Unit) -> SystemCommandResult,
+): AndroidInstallAttempt? {
+    var dispatched = false
+    val result = execute { dispatched = true }
+    val output = "${result.stdout}\n${result.stderr}"
+    val success = output.lineSequence().any { it.trim().equals("Success", ignoreCase = true) }
+    if (result.ok && success) return AndroidInstallAttempt(mode, diagnostics)
+
+    diagnostics += result.diagnostic(mode.displayName)
+    // Replacing our own APK can disconnect Shizuku before pm returns. A lost
+    // response or an interrupted pipeline is not proof that installation failed.
+    if (isUpdate && dispatched) {
+        val failed = result.exitCode == 1 && !success && output.lineSequence().any {
+            val line = it.trimStart()
+            line.startsWith("Failure [") || line.startsWith("Error:") || line.startsWith("stat:")
+        }
+        if (!failed) return AndroidInstallAttempt(mode, diagnostics, unconfirmed = true)
+    }
+    return null
 }
 
 private fun SystemCommandResult.diagnostic(label: String): String =

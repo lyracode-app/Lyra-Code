@@ -12,7 +12,6 @@ import com.yukisoffd.lyracode.mcp.mcpConfigurationUpdate
 import com.yukisoffd.lyracode.mcp.McpClientManager
 import com.yukisoffd.lyracode.webdav.WebDavClient
 import okhttp3.OkHttpClient
-import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URI
@@ -302,14 +301,16 @@ internal class AgentConfigToolHandler(
     fun manageSkillConfig(action: String, args: JSONObject): String {
         if (action == "list") return configResult("skills", skillsJson()).toString()
         val existing = resolveSkillForConfig(args.optString("id").ifBlank { args.optString("name") })
+        val zipUrl = args.optString("zip_url").trim()
+        val url = zipUrl.ifBlank { args.optString("url").trim() }
+        val name = args.optString("name").trim().ifBlank { null }
+        val description = args.optString("description").trim().ifBlank { null }
         when (action) {
             "add", "create", "install", "import" -> {
-                val url = args.optString("zip_url").ifBlank { args.optString("url") }.trim()
-                require(url.isNotBlank()) { "Installing a Skill requires zip_url. If the user provided a web page, read it and locate the actual zip URL." }
-                val download = downloadBytes(url)
-                val skill = settings.importSkillZipBytes(args.optString("name").ifBlank { download.first }, download.second).getOrThrow()
-                args.optString("description").takeIf { it.isNotBlank() }?.let { settings.updateSkillMeta(skill.id, description = it) }
-                return configResult("skill_installed", skillJson(settings.installedSkills().firstOrNull { it.id == skill.id } ?: skill)).toString()
+                require(url.isNotBlank()) { "Installing a Skill requires zip_url or url." }
+                val skill = settings.importSkillRepository(url, name = name, description = description,
+                    client = client, directZip = zipUrl.isNotEmpty()).getOrThrow()
+                return configResult("skill_installed", skillJson(skill)).toString()
             }
             "delete", "remove", "uninstall" -> {
                 val target = existing ?: error("Skill to delete was not found. List configured Skills and use an exact id or name.")
@@ -323,10 +324,17 @@ internal class AgentConfigToolHandler(
             }
             "update", "modify", "rename" -> {
                 val target = existing ?: error("Skill to update was not found. List configured Skills and use an exact id or name.")
-                settings.updateSkillMeta(target.id, args.optString("name").ifBlank { null }, args.optString("description").ifBlank { null })
+                if (url.isNotEmpty()) {
+                    settings.importSkillRepository(url, target.id, name, description, client, directZip = zipUrl.isNotEmpty()).getOrThrow()
+                } else {
+                    require(name != null || description != null || args.has("enabled")) {
+                        "Supply zip_url or url to replace the Skill files."
+                    }
+                    settings.updateSkillMeta(target.id, name, description)
+                }
                 if (args.has("enabled")) settings.setSkillEnabled(target.id, args.optBoolean("enabled"))
-                val updated = settings.installedSkills().firstOrNull { it.id == target.id } ?: target
-                return configResult("skill_updated", skillJson(updated)).toString()
+                val updated = settings.installedSkills().first { it.id == target.id }
+                return configResult("skill_updated", skillJson(updated).put("files_replaced", url.isNotEmpty())).toString()
             }
             else -> error("Skill does not support action=$action.")
         }
@@ -460,24 +468,6 @@ internal class AgentConfigToolHandler(
         return settings.installedSkills().firstOrNull { it.id == clean || it.name == clean }
     }
     
-    fun downloadBytes(url: String): Pair<String, ByteArray> {
-        require(url.startsWith("http://", true) || url.startsWith("https://", true)) { "Download URL must use http:// or https://." }
-        val request = Request.Builder().url(url).get().build()
-        client.newCall(request).execute().use { response ->
-            val body = response.body ?: error("Download response has no body.")
-            if (!response.isSuccessful) error("Download failed with HTTP ${response.code}: ${body.string().take(500)}")
-            val bytes = body.bytes()
-            require(bytes.isNotEmpty()) { "Downloaded file is empty." }
-            require(bytes.size <= 16 * 1024 * 1024) { "Downloaded file exceeds the 16 MB Skill-import limit." }
-            val fileName = response.header("Content-Disposition")
-                ?.substringAfter("filename=", "")
-                ?.trim('"', '\'')
-                ?.takeIf { it.isNotBlank() }
-                ?: runCatching { URI(url).path.substringAfterLast('/') }.getOrNull().orEmpty().ifBlank { "Skill.zip" }
-            return fileName to bytes
-        }
-    }
-    
     fun mcpServersJson(): JSONArray = JSONArray().also { array ->
         settings.mcpServers().forEach { array.put(mcpServerJson(it)) }
     }
@@ -607,6 +597,7 @@ internal class AgentConfigToolHandler(
         .put("description", skill.description)
         .put("enabled", skill.enabled)
         .put("file_count", skill.fileCount)
+        .put("entry_path", skill.entryPath)
     
     fun agentToolsJson(): JSONArray {
         val disabled = settings.disabledTools()

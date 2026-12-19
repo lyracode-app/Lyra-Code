@@ -2,6 +2,10 @@ package com.yukisoffd.lyracode
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
@@ -33,6 +37,15 @@ internal class RichPreviewPins {
 
 internal val LocalRichPreviewPins = staticCompositionLocalOf<RichPreviewPins?> { null }
 internal val LocalPreviewVisible = compositionLocalOf { true }
+
+@Composable
+internal fun RichPreviewSurface(modifier: Modifier, content: @Composable () -> Unit) {
+    if (LocalBorderlessComponents.current) {
+        Box(modifier) { content() }
+    } else {
+        Surface(modifier, shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceVariant, content = content)
+    }
+}
 
 @Composable
 internal fun RichPreviewItem(content: @Composable () -> Unit) {

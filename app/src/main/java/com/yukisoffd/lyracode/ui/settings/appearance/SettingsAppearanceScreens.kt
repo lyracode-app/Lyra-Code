@@ -214,6 +214,7 @@ internal fun StreamingOutputSettings(settings: AppSettings, controller: ChatCont
 @Composable
 internal fun FoldedRepliesSettings(settings: AppSettings, controller: ChatController) {
     var selected by remember { mutableStateOf(settings.foldedReplies) }
+    var borderless by remember { mutableStateOf(settings.borderlessComponents) }
     KimiCardBox {
         MaterialButtonGroup(
             options = listOf(
@@ -232,6 +233,25 @@ internal fun FoldedRepliesSettings(settings: AppSettings, controller: ChatContro
             color = KimiMuted,
             style = MaterialTheme.typography.bodySmall,
         )
+        KimiDivider()
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(
+                value = borderless,
+                role = Role.Switch,
+                onValueChange = { enabled ->
+                    borderless = enabled
+                    settings.borderlessComponents = enabled
+                    controller.settingsRevision.intValue++
+                },
+            ),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                Text(stringResource(R.string.borderless_components_title), style = MaterialTheme.typography.titleMedium)
+                Text(stringResource(R.string.borderless_components_desc), color = KimiMuted, style = MaterialTheme.typography.bodySmall)
+            }
+            Switch(checked = borderless, onCheckedChange = null)
+        }
     }
 }
 

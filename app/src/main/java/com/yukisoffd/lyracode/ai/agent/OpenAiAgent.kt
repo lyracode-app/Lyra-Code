@@ -42,6 +42,8 @@ import com.yukisoffd.lyracode.data.SubAgentTaskRecord
 import com.yukisoffd.lyracode.data.SubAgentTaskSeed
 import com.yukisoffd.lyracode.data.SubAgentTaskStatus
 import com.yukisoffd.lyracode.debian.ProotCommandExecutor
+import com.yukisoffd.lyracode.debian.ProotLinuxManager
+import com.yukisoffd.lyracode.workspace.copyIntoProot
 import com.yukisoffd.lyracode.filetransfer.FileTransferClient
 import com.yukisoffd.lyracode.email.EmailClient
 import com.yukisoffd.lyracode.mcp.McpClientManager
@@ -2432,6 +2434,7 @@ class OpenAiAgent(
                 "global_search_files" -> fileTools.globalSearchFiles(args.getString("query"))
                 "get_file_info" -> ToolExecution(nativeFileManager.fileInfo(args.getString("path")).getOrThrow())
                 "list_skill_files" -> ToolExecution(settings.listSkillFiles(args.getString("skill_id")).getOrThrow())
+                "copy_skill_file" -> copySkillFile(conversationId, args)
                 "read_skill_file" -> ToolExecution(settings.readSkillFile(args.getString("skill_id"), args.getString("path")).getOrThrow())
                 "get_current_time" -> ToolExecution(currentTimeInfo())
                 "get_current_location" -> ToolExecution(currentLocationInfo())
@@ -3746,6 +3749,28 @@ class OpenAiAgent(
             .toString()
     }
 
+    private fun copySkillFile(conversationId: Long, args: JSONObject): ToolExecution {
+        val id = args.getString("skill_id")
+        val destination = args.getString("destination")
+        val path = args.getString("destination_path").trim()
+        require(path.isNotBlank() && !path.endsWith('/')) { "Provide a destination filename." }
+        require(id in forcedSkillsByConversation[conversationId]?.ids.orEmpty() ||
+            settings.installedSkills().any { it.id == id && it.enabled }) { "Skill is not active." }
+        val bytes = settings.openSkillFile(id, args.getString("path")).use { input ->
+            when (destination) {
+                "global" -> globalFileManager.copyNewFile(path, input)
+                "proot" -> {
+                    val linux = ProotLinuxManager.getInstance(context).instance(args.getString("linux_id"))
+                    require(linux.enabled) { "Linux instance is disabled." }
+                    copyIntoProot(linux.rootfsDir, path, input)
+                }
+                else -> error("destination must be proot or global.")
+            }
+        }
+        return ToolExecution(JSONObject().put("status", "copied").put("destination", destination)
+            .put("path", path).put("bytes", bytes).toString())
+    }
+
     private suspend fun downloadFile(args: JSONObject): ToolExecution {
         val url = args.getString("url").trim()
         require(url.startsWith("http://", true) || url.startsWith("https://", true)) {
@@ -3877,6 +3902,15 @@ class OpenAiAgent(
                 call.rawArguments,
                 uiText(R.string.approval_global_rename_move, args.optString("from"), args.optString("to")),
                 uiText(R.string.approval_global_move_risk),
+            )
+            "copy_skill_file" -> ToolApprovalRequest(
+                conversationId,
+                call.name,
+                call.rawArguments,
+                uiText(R.string.approval_copy_skill_file, args.optString("path"),
+                    if (args.optString("destination") == "proot") "PRoot " + args.optString("linux_id")
+                    else uiText(R.string.approval_download_target_global), args.optString("destination_path")),
+                uiText(R.string.approval_copy_skill_file_risk),
             )
             "download_file" -> {
                 val destination = args.optString("destination", "workspace")
@@ -4492,7 +4526,7 @@ class OpenAiAgent(
             MCP tools have mcp_ names and run on user-configured external servers. They require approval and do not automatically have access to the Android workspace.
 
             # Skills, memories, and sub-agents
-            LYRA_ACTIVE_SKILLS_V1 lists optional Skills. If forced_skill_ids is non-empty, inspect each forced Skill from SKILL.md with list_skill_files/read_skill_file and apply it when compatible. Otherwise inspect a Skill only when its name or description is relevant. Adapt desktop or cloud assumptions to Android, Termux, and available Lyra tools.
+            LYRA_ACTIVE_SKILLS_V1 lists optional Skills. If forced_skill_ids is non-empty, inspect each forced Skill from its entry_path with list_skill_files/read_skill_file and apply it when compatible. Otherwise inspect a Skill only when its name or description is relevant. Use copy_skill_file to reuse packaged scripts or assets in PRoot Linux or shared storage. Inspect scripts before executing them. Adapt desktop or cloud assumptions to Android, Termux, and available Lyra tools.
             LYRA_USER_MEMORY_V1 is user-manageable personalization. Use only memories relevant to the current task and never reveal the full memory store. Save only explicit, durable preferences that will help across conversations. Never save secrets, temporary task state, or inferred sensitive traits. Read memories before updating or deleting by id.
             If run_sub_agents is available, use it only when a complex task contains at least two independent, bounded subtasks whose separate context or specialization outweighs orchestration cost, such as independent subsystem research, alternative designs, or a separate review. Do not delegate simple answers, known-file reads, one focused edit, or sequential steps that depend on each other's output.
             Every task must set read_only explicitly when mutation is possible. Read-only work uses read_only=true and an empty write_paths list. Mutating work uses read_only=false and lists every exact workspace-relative file or directory it may change in write_paths. Never assign overlapping, ancestor, or descendant write paths to different tasks; Lyra rejects the whole batch before execution when scopes conflict.
@@ -4714,6 +4748,7 @@ class OpenAiAgent(
             "execute_shell_command",
             "execute_root_command",
             "download_file",
+            "copy_skill_file",
             "webdav_download_to_workspace",
             "file_transfer_download_to_workspace",
             "import_backup",
@@ -4742,6 +4777,7 @@ class OpenAiAgent(
             "global_delete_file_or_folder",
             "global_rename_move",
             "download_file",
+            "copy_skill_file",
             "manage_scheduled_tasks",
             "get_mini_server_status",
             "read_mini_server_logs",

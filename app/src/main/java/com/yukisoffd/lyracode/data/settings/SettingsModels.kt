@@ -127,6 +127,7 @@ data class SkillPack(
     val description: String,
     val enabled: Boolean,
     val fileCount: Int,
+    val entryPath: String = "SKILL.md",
 )
 
 data class SubAgentConfig(

@@ -173,6 +173,11 @@ internal class UpdateDownload(
                     }
                     if (attempt.diagnostics.isNotEmpty()) {
                         Log.w("UpdateInstall", attempt.diagnostics.joinToString("\n"))
+                        refreshPending()
+                    }
+                    if (attempt.unconfirmed || pending?.file != apk) {
+                        message = uiText(R.string.update_install_unconfirmed)
+                        return@launch
                     }
                 }
                 message = ""

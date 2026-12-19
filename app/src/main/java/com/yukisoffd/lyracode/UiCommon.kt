@@ -219,6 +219,7 @@ import com.yukisoffd.lyracode.plugins.LocalPluginExtensions
 import androidx.compose.ui.unit.Dp
 
 internal val LocalCodeFontFamily = staticCompositionLocalOf<FontFamily> { FontFamily.Monospace }
+internal val LocalBorderlessComponents = staticCompositionLocalOf { false }
 internal val LocalDarkTheme = staticCompositionLocalOf { false }
 
 internal fun AppSettings.resolveDarkMode(mode: String, systemDark: Boolean): Boolean {
@@ -391,6 +392,7 @@ private fun LyraThemeContent(
         LocalDensity provides Density(density.density, fontScale.coerceIn(AppSettings.MIN_FONT_SCALE, AppSettings.MAX_FONT_SCALE)),
         LocalCodeFontFamily provides codeFontFamily,
         LocalDarkTheme provides darkMode,
+        LocalBorderlessComponents provides settings.borderlessComponents,
         LocalUriHandler provides uriHandler,
     ) {
         MaterialTheme(colorScheme = colorScheme, typography = typography, shapes = shapes, content = content)

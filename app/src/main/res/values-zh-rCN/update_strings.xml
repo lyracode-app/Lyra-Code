@@ -16,6 +16,7 @@
     <string name="update_download_original">从原地址下载</string>
     <string name="update_download_accelerated">通过 %1$s 下载</string>
     <string name="update_install_now">立即安装</string>
+    <string name="update_install_unconfirmed">暂时无法确认安装结果，请先检查应用版本再重试。</string>
     <string name="update_apk_saved_directory">安装包保存目录：%1$s</string>
     <string name="update_apk_verifying">正在校验安装包…</string>
     <string name="update_apk_unavailable">安装包已丢失或已过期，请重新检测更新。</string>

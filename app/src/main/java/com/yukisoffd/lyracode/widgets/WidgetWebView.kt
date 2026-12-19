@@ -99,6 +99,7 @@ internal class WidgetWebView(
     onHeight: (Int) -> Unit = {},
     private val onScrollEdges: (Int) -> Unit = {},
     onReady: () -> Unit = {},
+    borderless: Boolean = false,
     onError: (String) -> Unit,
 ) : WebView(context) {
     private var released = false
@@ -137,7 +138,9 @@ internal class WidgetWebView(
     }
 
     init {
-        val bytes = (HEADER + source).toByteArray(Charsets.UTF_8)
+        if (borderless) setBackgroundColor(android.graphics.Color.TRANSPARENT)
+        val style = if (borderless) "<style>html,body{background:transparent}body{margin:0}</style>" else ""
+        val bytes = (HEADER + style + source).toByteArray(Charsets.UTF_8)
         settings.apply {
             javaScriptEnabled = true
             allowFileAccess = false

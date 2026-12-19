@@ -16,6 +16,7 @@
     <string name="update_download_original">Download from original URL</string>
     <string name="update_download_accelerated">Download via %1$s</string>
     <string name="update_install_now">Install now</string>
+    <string name="update_install_unconfirmed">The installation result is unknown. Check the app version before retrying.</string>
     <string name="update_apk_saved_directory">Saved to %1$s</string>
     <string name="update_apk_verifying">Verifying the installation package…</string>
     <string name="update_apk_unavailable">The installation package is missing or has been superseded. Check for updates again.</string>
