@@ -1,14 +1,13 @@
 package com.yukisoffd.lyracode
 
-import android.app.Activity
-import android.content.Context
-import android.graphics.Bitmap
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.BitmapFactory
+import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
-import android.content.pm.PackageManager
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
@@ -30,6 +29,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -39,7 +39,6 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -51,7 +50,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
@@ -70,11 +68,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.net.URL
-import kotlin.math.min
-import kotlin.math.max
 
-
+private const val CONTACT_EMAIL = "contact@lyracode.cn"
 
 private enum class UpdateManifestEasterEggPrompt {
     FIRST_WARNING,
@@ -98,7 +93,6 @@ internal fun AboutSoftwareScreen(
     updateDownload: UpdateDownload? = null,
 ) {
     val context = LocalContext.current
-    val uriHandler = LocalUriHandler.current
     val scope = rememberCoroutineScope()
     val updateManager = remember(context) { UpdateManager(context) }
     val packageInfo = remember(context.packageName) {
@@ -284,15 +278,6 @@ internal fun AboutSoftwareScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             AboutLogoHeader()
-            KimiCardBox {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        uiText(R.string.about_description),
-                        color = KimiMuted,
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                }
-            }
             KimiSectionLabel(context.getString(R.string.section_version_update))
             KimiCardBox {
                 AboutVersionRow(
@@ -323,38 +308,19 @@ internal fun AboutSoftwareScreen(
                 KimiDivider()
                 KimiMenuRow(Icons.Default.Apps, uiText(R.string.label_app_id), context.packageName)
             }
-            KimiSectionLabel(uiText(R.string.section_repos))
+            KimiSectionLabel(context.getString(R.string.section_community))
             KimiCardBox {
-                SocialLinkRow(
-                    logo = { AboutIconBadge(Icons.Default.Public) },
-                    title = uiText(R.string.label_website),
-                    value = "lyracode.app",
-                    onClick = { uriHandler.openUri("https://lyracode.app") },
+                KimiMenuRow(
+                    Icons.Default.Email,
+                    context.getString(R.string.label_contact_email),
+                    CONTACT_EMAIL,
+                    onClick = {
+                        val email = Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:$CONTACT_EMAIL"))
+                        runCatching { context.startActivity(Intent.createChooser(email, null)) }
+                            .onFailure { notice = context.getString(R.string.notice_cannot_open_email) }
+                    },
                 )
                 KimiDivider()
-                SocialLinkRow(
-                    logo = { AboutIconBadge(Icons.AutoMirrored.Filled.MenuBook) },
-                    title = uiText(R.string.label_documentation),
-                    value = "docs.lyracode.app",
-                    onClick = { uriHandler.openUri("https://docs.lyracode.app/") },
-                )
-                KimiDivider()
-                SocialLinkRow(
-                    logo = { AboutIconBadge(R.drawable.ic_simple_github) },
-                    title = "GitHub",
-                    value = "lyracode-app/Lyra-Code",
-                    onClick = { uriHandler.openUri("https://github.com/lyracode-app/Lyra-Code") },
-                )
-                KimiDivider()
-                SocialLinkRow(
-                    logo = { AboutIconBadge(R.drawable.ic_simple_gitee) },
-                    title = "Gitee",
-                    value = "yukisoffd/lyra-code",
-                    onClick = { uriHandler.openUri("https://gitee.com/yukisoffd/lyra-code") },
-                )
-            }
-            KimiSectionLabel(context.getString(R.string.sponsor_development_title))
-            KimiCardBox {
                 KimiMenuRow(
                     Icons.Default.Favorite,
                     context.getString(R.string.sponsor_development_title),
@@ -518,51 +484,6 @@ internal fun AboutVersionRow(
 }
 
 @Composable
-internal fun SocialLinkRow(
-    logo: @Composable () -> Unit,
-    title: String,
-    value: String,
-    onClick: () -> Unit,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .clickable(onClick = onClick)
-            .padding(vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        logo()
-        Spacer(Modifier.width(14.dp))
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(3.dp),
-        ) {
-            Text(
-                title,
-                color = MaterialTheme.colorScheme.onSurface,
-                style = MaterialTheme.typography.titleMedium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                value,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                style = MaterialTheme.typography.bodyMedium,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        Icon(
-            Icons.Default.ChevronRight,
-            contentDescription = null,
-            modifier = Modifier.size(20.dp),
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-    }
-}
-
-@Composable
 internal fun AboutIconBadge(icon: ImageVector) {
     Box(
         modifier = Modifier
@@ -581,28 +502,9 @@ internal fun AboutIconBadge(icon: ImageVector) {
 }
 
 @Composable
-internal fun AboutIconBadge(
-    iconRes: Int,
-) {
-    Box(
-        modifier = Modifier
-            .size(44.dp)
-            .clip(CircleShape)
-            .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(
-            painter = painterResource(iconRes),
-            contentDescription = null,
-            modifier = Modifier.size(23.dp),
-            tint = MaterialTheme.colorScheme.onPrimaryContainer,
-        )
-    }
-}
-
-@Composable
 internal fun AboutLogoHeader() {
     val context = LocalContext.current
+    val uriHandler = LocalUriHandler.current
     val backgroundArgb = MaterialTheme.colorScheme.background.toArgb()
     val isDark = remember(backgroundArgb) {
         val red = (backgroundArgb shr 16) and 0xFF
@@ -651,6 +553,20 @@ internal fun AboutLogoHeader() {
             color = MaterialTheme.colorScheme.onBackground,
             style = MaterialTheme.typography.headlineMedium,
         )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilledTonalIconButton(onClick = { uriHandler.openUri("https://lyracode.app") }) {
+                Icon(Icons.Default.Public, contentDescription = uiText(R.string.label_website))
+            }
+            FilledTonalIconButton(onClick = { uriHandler.openUri("https://docs.lyracode.app/") }) {
+                Icon(Icons.AutoMirrored.Filled.MenuBook, contentDescription = uiText(R.string.label_documentation))
+            }
+            FilledTonalIconButton(onClick = { uriHandler.openUri("https://github.com/lyracode-app/Lyra-Code") }) {
+                Icon(painterResource(R.drawable.ic_simple_github), contentDescription = "GitHub")
+            }
+            FilledTonalIconButton(onClick = { uriHandler.openUri("https://gitee.com/yukisoffd/lyra-code") }) {
+                Icon(painterResource(R.drawable.ic_simple_gitee), contentDescription = "Gitee")
+            }
+        }
     }
 }
 

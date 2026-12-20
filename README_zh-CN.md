@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  <strong>AI 驱动的 Android 端全栈开发环境</strong>
+  <strong>高聚合、多功能、插件化的 Android 端 AI Agent 应用</strong>
 </p>
 
 <p align="center">
@@ -22,7 +22,7 @@
   <img alt="License" src="https://img.shields.io/badge/license-AGPL--3.0-orange" />
 </p>
 
-Lyra Code 把 Android 设备变成 AI 辅助的全栈开发环境。Agent 可进入应用内管理的 **PRoot Linux 环境**或已有的 **Termux 环境**，直接在手机上编辑项目、安装工具链、执行命令、构建测试、启动服务并调试应用。
+Lyra Code 是一款运行在 Android 上的高聚合、插件化 AI Agent 应用。它把通常分散在众多桌面端与移动端应用里的能力聚合进一个工作区：多模型对话、深度的文件与工作区管理、真实 Linux 与 Termux 命令执行、联网搜索与浏览器自动化、跨应用设备自动化、邮件、SSH 与云存储、定时任务、媒体生成以及丰富的可视化输出。Agent 通过自然语言与工具调用驱动这一切，并可用 MCP、Skills、子 Agent、记忆与 ComboLite 插件持续扩展。
 
 ## 界面预览
 
@@ -32,12 +32,34 @@ Lyra Code 把 Android 设备变成 AI 辅助的全栈开发环境。Agent 可进
 
 ## 核心能力
 
-- **手机上跑真 Linux：** 可下载经过校验的 Debian Trixie，也可导入 Ubuntu、Alpine 等兼容 rootfs；支持多环境共存，可使用发行版包管理器和完整开发工具链。
-- **复用已有 Termux：** `run_command` 通过 Termux RunCommandService 执行命令，并返回退出码、stdout 和 stderr，现有软件包、脚本和工作区都能继续用；Termux:API 不是必需项。
-- **Agent 开发闭环：** 支持 OpenAI 兼容接口、Anthropic 和 Gemini，能搜索、读取、修改及审查文件，执行命令、查看 Diff、跟进 TODO、联网检索并使用 Skills。
-- **预览与排查：** 在 Linux/Termux 中运行前后端命令，再用内置 HTTP/HTTPS 微型服务器预览静态站点，并查看实时请求和 JavaScript 错误日志。
+- **一个 Agent，多种任务：** 联网调研、整理文件、起草与发送邮件、管理远程服务器与云存储、自动化其他应用、调度周期任务、生成图片/视频/音乐/音频，或编写并构建软件，都能在同一段对话里完成。
+- **插件化且可扩展：** MCP 客户端与本地 MCP 服务端模式、Skills、子 Agent 编排、记忆、自定义提示词、用自然语言配置各类集成，以及可安装的 ComboLite 插件（新增工具、页面、主题和协议适配）。
+- **手机上跑真 Linux：** 可下载经过校验的 Debian Trixie，也可导入 Ubuntu、Alpine 等兼容 rootfs；支持多环境共存、发行版包管理器与完整工具链；还能通过 `run_command` 复用已有 Termux。
+- **设备级自动化：** Agent 可借助无障碍、Shizuku Shell、可选 Root 与视觉模型查看屏幕、操作控件并校验结果，同时提供悬浮对话与可导入的桌宠。
+- **随处可及：** 用电脑浏览器远程驱动手机 Agent，把本地工具暴露给其他 MCP 客户端，或用内置 HTTP/HTTPS 微型服务器托管与排查工作区站点。
 
-## 两条执行路径
+<details>
+<summary><strong>能力总览</strong></summary>
+
+Agent 与工具层覆盖大量日常、进阶与开发任务：
+
+| 领域 | 能力 |
+| --- | --- |
+| 对话与模型 | OpenAI 兼容、Anthropic、Gemini API 格式；支持 New API 兼容站点、ChatGPT、DeepSeek Harness 账号登录；流式输出、排队与可引导的追问、编辑并重新生成、可选的摘要/压缩/视觉/OCR 模型、用量统计与审计日志 |
+| 推理控制 | 使用独立模型的子 Agent 编排、跨对话记忆、自定义系统提示词、Skills 包、按工具单独开关 |
+| 工作区与文件 | 工作区及 Android 共享存储的搜索、读取、精确编辑与追加、变更审查、Diff 可视化、`.bak` 备份、双栏文件管理器、Sora Editor |
+| 联网 | `web_search`、`read_web_page`、`browser_page` 内置浏览器操作（打开、快照、点击、输入、选择、滚动）、DeepSeek Search/Fetch 后端、域名黑名单、来源标注 |
+| 自动化 | 后台任务、定时任务（单次/每日/每周/每月，可指定独立模型）、系统通知、可交互 HTML 控件、本地 MCP 服务端模式 |
+| 设备交互 | 无障碍控件操作、Shizuku Shell、可选 Root、配合视觉/OCR 的截图识别、悬浮对话、桌宠、操作结果校验、可选的完全权限 |
+| 通信与存储 | SMTP/IMAP 邮件（附件隔离区、发送必须二次确认）、SSH、WebDAV、FTP/FTPS/SFTP、带 SHA-256 校验的原生下载、本地/WebDAV 备份 |
+| 创作与呈现 | 通过专用模型生成图片、视频、音乐与音频；离线流程图、时序图、甘特图、折线/柱状/饼图、思维导图、架构图、关系图与电路图；SVG 播放；Markdown/LaTeX/媒体渲染 |
+| 远程访问 | 用电脑浏览器进行网页访问（同步对话、历史、上传与设置）、带 TLS、认证、SPA 回退和 mDNS 的 HTTP/HTTPS 微型服务器、面向其他客户端的本地 MCP 服务端 |
+| Linux 与开发 | 应用内 PRoot Linux（Debian/Ubuntu/Alpine）、外部 Termux、Linux X11 GUI 转发、完整开发工具链、命令执行、服务与实时预览 |
+| 插件 | ComboLite 插件 APK 可提供 Agent 工具、插件页面、主题与协议适配；支持插件源与可搜索目录、更新检测、上一版 APK 还原与诊断 |
+
+</details>
+
+## Linux 与开发环境
 
 | | 应用内 PRoot Linux | 外部 Termux |
 | --- | --- | --- |
@@ -50,10 +72,12 @@ PRoot 不依赖 Termux，两种模式可同时使用。PRoot 共享 Android 内�
 
 ## 快速开始
 
-1. 添加模型服务商并选择模型。
-2. 打开“**设置 > PRoot Linux**”，下载 Debian 或导入兼容的 rootfs；这条路径不需要安装 Termux。
-3. 打开终端，或让 Agent 通过 `proot_command` 为项目配置语言运行时、依赖、构建工具和服务。
-4. 可选：连接 Termux，复用已有的 Termux 开发环境。
+1. 添加模型服务商并选择模型。支持 OpenAI 兼容、Anthropic、Gemini API 格式，也可使用 New API 兼容站点、ChatGPT 或 DeepSeek Harness 账号登录。
+2. 选择 Agent 的工作对象：工作区目录、Android 共享存储、应用内 PRoot Linux 环境，或已有的 Termux。
+3. 直接用自然语言发起任务：联网调研、整理文件、起草邮件、管理服务器、操作其他应用、调度任务、生成媒体，或构建项目。
+4. 可选：用 Skills、MCP 服务器、子 Agent 和 ComboLite 插件扩展能力，或在“**设置 → 网页访问**”中启动服务，用电脑浏览器远程操作。
+
+若要使用 Linux 路径，打开“**设置 > PRoot Linux**”，下载 Debian 或导入兼容的 rootfs，无需安装 Termux；随后打开终端，或让 Agent 通过 `proot_command` 配置语言运行时、依赖、构建工具和服务。也可以连接 Termux 复用已有环境。
 
 <details>
 <summary><strong>接入 Termux（一次性配置）</strong></summary>
@@ -130,6 +154,8 @@ Lyra Code 可以执行命令、修改文件、启动服务器并连接第三方�
 ## 参与贡献
 
 本项目接受任何人提交的 PR；频繁贡献的开发者可申请加入组织。欢迎 AI 辅助贡献，但提交者必须完成实际测试与人工审查、对结果负责，并在 PR 中说明测试范围。
+
+**不再接受 Claude 与 Claude Code 生成的代码。** 本项目不接受由 Claude（Anthropic）或运行在 Claude Code 中的 AI 生成的代码，这类贡献可能破坏项目现有功能。请勿使用 Claude 或 Claude Code 读取、修改或测试本仓库，也不要提交由它们产出的 PR 或补丁。
 
 ## 许可证
 

@@ -1337,7 +1337,6 @@
     <string name="license_textmate_assets_note">程式碼編輯器使用的語言語法、語言配置和配色主題資源；各資源保留其上游許可證。</string>
 
     <!-- About Software -->
-    <string name="about_description">面向 Android 的本地 AI Agent 工具，支援多平臺模型、流式對話、Termux、工作區檔案操作、聯網搜尋、MCP、Skills、TODO 進度和檔案變更審查。</string>
     <string name="section_version_update">版本與更新</string>
     <string name="label_version">版本 %1$s (%2$s)</string>
     <string name="status_checking_update">正在檢查更新…</string>
@@ -1348,7 +1347,9 @@
     <string name="label_no_update_prompt">不彈出更新提示</string>
     <string name="no_update_prompt_desc">關閉進入軟體時每日一次的新版本彈窗，不影響手動檢測更新。</string>
     <string name="label_app_id">應用 ID</string>
-    <string name="section_repos">倉庫</string>
+    <string name="section_community">共建交流</string>
+    <string name="label_contact_email">聯絡信箱</string>
+    <string name="notice_cannot_open_email">無法開啟郵件應用程式</string>
     <string name="label_website">官網</string>
     <string name="label_documentation">說明文件</string>
     <string name="section_build_info">構建資訊</string>
