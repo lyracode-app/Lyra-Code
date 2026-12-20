@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  <strong>AI-powered full-stack development on Android</strong>
+  <strong>A highly integrated, plugin-based AI Agent app for Android</strong>
 </p>
 
 <p align="center">
@@ -22,7 +22,7 @@
   <img alt="License" src="https://img.shields.io/badge/license-AGPL--3.0-orange" />
 </p>
 
-Lyra Code turns an Android device into an AI-assisted full-stack development environment. The Agent works inside an app-managed **PRoot Linux** environment or your existing **Termux** install: it edits projects, installs toolchains, runs commands, builds and tests code, starts services, and debugs apps on the device itself.
+Lyra Code is a full-featured, plugin-based AI Agent app that runs on Android. It brings capabilities usually spread across many desktop and mobile apps into one workspace: multi-model chat, deep file and workspace management, real Linux and Termux command execution, web search and browser automation, cross-app device automation, email, SSH and cloud storage, scheduled tasks, media generation and rich visual output. The Agent drives all of it through natural language and tool calls, with MCP, Skills, sub-agents, memory and ComboLite plugins for extension.
 
 ## Screenshots
 
@@ -32,12 +32,34 @@ Lyra Code turns an Android device into an AI-assisted full-stack development env
 
 ## Highlights
 
-- **Real Linux on the phone:** download the verified Debian Trixie seed or import compatible rootfs archives such as Ubuntu and Alpine. Keep multiple environments and use distro package managers and full toolchains.
-- **Your existing Termux:** `run_command` calls Termux RunCommandService and returns the exit code, stdout and stderr, so existing Termux packages, scripts and workspaces keep working; Termux:API is optional.
-- **Agent coding loop:** OpenAI-compatible, Anthropic or Gemini APIs; search, read, edit and review files, run commands, inspect diffs, follow TODO plans, search the web, use Skills.
-- **Preview and inspect:** run front-end or back-end commands, then serve static sites with the built-in HTTP/HTTPS mini server and follow live request and JavaScript-error logs.
+- **One Agent, many jobs:** research the web, organize files, draft and send email, manage remote servers and cloud storage, automate other apps, schedule recurring tasks, generate images/video/music/audio, or write and build software — all from one chat.
+- **Plugin-based and extensible:** MCP client and local MCP server mode, Skills, sub-agent orchestration, memory, custom prompts, natural-language configuration of integrations, and installable ComboLite plugins that add tools, pages, themes and protocol adapters.
+- **Real Linux on the phone:** download the verified Debian Trixie seed or import compatible rootfs archives such as Ubuntu and Alpine. Keep multiple environments and use distro package managers and full toolchains; Termux can be reused through `run_command`.
+- **Device-level automation:** let the Agent see the screen, operate controls and verify results through accessibility, Shizuku Shell, optional Root and vision models, with a floating chat and an importable desktop pet.
+- **Reach from anywhere:** drive the phone Agent from a desktop browser, expose local tools to other MCP clients, or serve and debug workspaces with the built-in HTTP/HTTPS mini server.
 
-## Two execution paths
+<details>
+<summary><strong>Capability map</strong></summary>
+
+The Agent and its tool layer span a wide range of everyday, advanced and development tasks:
+
+| Area | Capabilities |
+| --- | --- |
+| Chat and models | OpenAI-compatible, Anthropic and Gemini API formats; sign-in for New API compatible sites, ChatGPT and DeepSeek Harness accounts; streaming output, queued and steerable follow-ups, edit and regenerate, optional summary/compression/vision/OCR models, usage statistics and audit logs |
+| Reasoning control | Sub-agent orchestration with dedicated models, cross-conversation memory, custom system prompts, Skills packages, per-tool enable/disable |
+| Workspace and files | Workspace and Android shared-storage search, read, precise edit and append, change review, Diff visualization, `.bak` backups, dual-pane file manager, Sora Editor |
+| Web | `web_search`, `read_web_page`, `browser_page` built-in browser actions (open, snapshot, click, type, select, scroll), DeepSeek Search/Fetch backends, domain blacklist, source attribution |
+| Automation | Background tasks, scheduled tasks (once, daily, weekly or monthly, each with its own model), system notifications, interactive HTML widgets, local MCP server mode |
+| Device interaction | Accessibility UI control, Shizuku Shell, optional Root, screenshots with vision/OCR, floating chat, desktop pet, verified action results, optional full access |
+| Communication and storage | SMTP/IMAP email with attachment quarantine and mandatory send confirmation, SSH, WebDAV, FTP/FTPS/SFTP, native downloads with SHA-256 verification, local/WebDAV backups |
+| Creation and presentation | Image, video, music and audio generation through dedicated models; offline flowcharts, sequence and Gantt charts, line/bar/pie charts, mind maps, architecture, relationship and circuit diagrams; SVG playback; Markdown/LaTeX/media rendering |
+| Remote access | Web access from a desktop browser (chat, history, uploads and settings in sync), HTTP/HTTPS mini server with TLS, authentication, SPA fallback and mDNS, local MCP server for other clients |
+| Linux and development | App-internal PRoot Linux (Debian/Ubuntu/Alpine), external Termux, Linux X11 GUI forwarding, full toolchains, commands, services and live preview |
+| Plugins | ComboLite plugin APKs with Agent tools, plugin pages, themes and protocol adapters; plugin sources and searchable catalogs, update checks, previous-APK rollback and diagnostics |
+
+</details>
+
+## Linux and developer environments
 
 | | App-internal PRoot Linux | External Termux |
 | --- | --- | --- |
@@ -50,10 +72,12 @@ PRoot needs no Termux installation, and both modes can coexist. PRoot shares the
 
 ## Quick start
 
-1. Add a model provider and select a model.
-2. Open **Settings > PRoot Linux** and download Debian or import a compatible rootfs. No Termux installation is required for this path.
-3. Open a terminal, or let the Agent use `proot_command` to set up language runtimes, dependencies, build tools and services.
-4. Optionally connect Termux to reuse an existing development environment.
+1. Add a model provider and select a model. OpenAI-compatible, Anthropic and Gemini API formats are supported, and you can sign in with a New API compatible site, ChatGPT or DeepSeek Harness account.
+2. Choose what the Agent works with: a workspace folder, Android shared storage, an app-internal PRoot Linux environment, or your existing Termux.
+3. Start chatting in natural language — research a topic, organize files, draft email, manage servers, automate another app, schedule a task, generate media, or build a project.
+4. Optionally extend the Agent with Skills, MCP servers, sub-agents and ComboLite plugins, or start **Settings → Web access** to drive it from a desktop browser.
+
+For the Linux path, open **Settings > PRoot Linux** and download Debian or import a compatible rootfs; no Termux installation is required. Then open a terminal, or let the Agent use `proot_command` to set up language runtimes, dependencies, build tools and services. You can also connect Termux to reuse an existing environment.
 
 <details>
 <summary><strong>Connect Termux (one-time setup)</strong></summary>
@@ -130,6 +154,8 @@ Lyra Code can execute commands, modify files, start servers and connect to third
 ## Contributing
 
 Pull requests are welcome from anyone; frequent contributors may apply to join the organization. AI-assisted contributions are welcome, but contributors must test and review their changes, remain responsible for the result, and describe the test scope in the PR.
+
+**Claude and Claude Code are not accepted.** This project does not accept code generated by Claude (Anthropic) or by an AI operating inside Claude Code. Such contributions may break existing project functionality. Do not use Claude or Claude Code to read, modify or test this repository, and do not submit pull requests or patches produced with them.
 
 ## License
 
