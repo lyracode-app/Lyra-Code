@@ -26,6 +26,7 @@ internal object ManualControlOverlayPublisher {
             combine(ManualControlController.state, FloatingPagePreferences.observe(appContext)) { state, options ->
                 state.copy(chat = state.chat.copy(compactOptions = options))
             }.collect { state ->
+                if (state.mainDeviceOwner != null) return@collect
                 if (!state.isActive() && ManualControlForegroundConnection.state.value == ManualControlForegroundState.STOPPED) {
                     return@collect
                 }

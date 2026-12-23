@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>Lyra · 多指轨迹测试</title>
+<style>
+  * { box-sizing: border-box; touch-action: none; user-select: none }
+  body { margin: 0; background: #091422; color: #f2f6fc; font: 14px system-ui, sans-serif; overscroll-behavior: none }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%;
+    background-image: radial-gradient(#2a4058 1px, transparent 1px); background-size: 20px 20px }
+  main { position: fixed; inset: 0; display: flex; flex-direction: column; justify-content: space-between;
+    pointer-events: none; padding: max(12px,env(safe-area-inset-top)) 14px max(12px,env(safe-area-inset-bottom)) }
+  header { display: flex; justify-content: space-between; align-items: center; gap: 8px }
+  h1 { font-size: 16px; margin: 0; letter-spacing: .04em }
+  #peak { color: #80e5ff; font-weight: 650 }
+  section { width: min(100%, 520px); margin-inline: auto; background: #0f2136e8; border: 1px solid #334b64;
+    border-radius: 12px; padding: 10px 12px; font-variant-numeric: tabular-nums }
+  p { color: #b7c8dc; font-size: 12px; line-height: 1.55; margin: 6px 0 0 }
+  table { width: 100%; font-size: 13px; border-collapse: collapse; text-align: right }
+  td, th { padding: 3px 0 }
+  th { color: #b7c8dc; font-size: 12px; font-weight: 500 }
+  td:first-child, th:first-child { text-align: left }
+  #state { color: #85e6cf; margin-bottom: 6px; font-weight: 600 }
+  @media (max-height: 480px) { section { margin-right: 0; width: 46% } p { display: none } }
+</style>
+<canvas aria-label="多指绘图区域"></canvas>
+<main>
+  <header><h1>多指轨迹测试</h1><span id="peak">峰值 0 指</span></header>
+  <section>
+    <div id="state">同时按下多指，向任意方向移动</div>
+    <table>
+      <thead><tr><th>触点</th><th>MOVE</th><th>ΔX</th><th>ΔY</th><th>状态</th></tr></thead>
+      <tbody></tbody>
+    </table>
+    <p>只统计页面收到的移动事件和位移（设备像素）。UP 表示抬起，CANCEL 表示收到取消事件。全部松开后，下次触摸自动清空。</p>
+  </section>
+</main>
+<script>
+  const canvas = document.querySelector('canvas');
+  const ctx = canvas.getContext('2d');
+  const active = new Map();
+  const records = [];
+  const colors = ['#39dafa','#ffb157','#bd99ff','#55e9b0','#ff80ac','#d1ea6b'];
+  let peak = 0, scale = 1, queued = false;
+  function reset() {
+    records.length = 0;
+    active.clear();
+    peak = 0;
+    scale = window.devicePixelRatio || 1;
+    canvas.width = Math.round(canvas.clientWidth * scale);
+    canvas.height = Math.round(canvas.clientHeight * scale);
+    ctx.lineWidth = 3 * scale;
+    ctx.lineCap = 'round';
+  }
+  function render() {
+    queued = false;
+    document.querySelector('#peak').textContent = '峰值 ' + peak + ' 指';
+    const cancelled = records.filter(r => r.status === 'CANCEL').length;
+    document.querySelector('#state').textContent = active.size ? '正在触摸 ' + active.size + ' 指'
+      : cancelled ? cancelled + ' 个触点收到 CANCEL' : '手势结束';
+    const rows = records.map((r, i) => {
+      const row = document.createElement('tr');
+      row.style.color = r.color;
+      for (const value of ['#' + (i + 1), r.moves, Math.round(r.x - r.x0), Math.round(r.y - r.y0), r.status]) {
+        row.insertCell().textContent = value;
+      }
+      return row;
+    });
+    document.querySelector('tbody').replaceChildren(...rows);
+  }
+  function schedule() {
+    if (!queued) requestAnimationFrame(render);
+    queued = true;
+  }
+  canvas.onpointerdown = e => {
+    if (!active.size) reset();
+    const x = e.clientX * scale, y = e.clientY * scale;
+    const r = {x, y, x0: x, y0: y, moves: 0, status: 'DOWN', color: colors[records.length % colors.length]};
+    active.set(e.pointerId, r);
+    records.push(r);
+    peak = Math.max(peak, active.size);
+    canvas.setPointerCapture(e.pointerId);
+    ctx.fillStyle = r.color;
+    ctx.beginPath(); ctx.arc(x, y, 5 * scale, 0, Math.PI * 2); ctx.fill();
+    schedule();
+  };
+  canvas.onpointermove = e => {
+    const r = active.get(e.pointerId);
+    if (!r) return;
+    const x = e.clientX * scale, y = e.clientY * scale;
+    if (x === r.x && y === r.y) return;
+    ctx.strokeStyle = r.color;
+    ctx.beginPath(); ctx.moveTo(r.x, r.y); ctx.lineTo(x, y); ctx.stroke();
+    r.x = x; r.y = y; r.moves++; r.status = 'MOVE';
+    schedule();
+  };
+  function finish(e, status) {
+    const r = active.get(e.pointerId);
+    if (!r) return;
+    r.status = status;
+    active.delete(e.pointerId);
+    schedule();
+  }
+  canvas.onpointercancel = e => finish(e, 'CANCEL');
+  canvas.onpointerup = e => finish(e, 'UP');
+  canvas.onlostpointercapture = e => finish(e, 'LOST');
+  reset();
+</script>
+</html>

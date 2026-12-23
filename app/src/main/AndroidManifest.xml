@@ -33,6 +33,10 @@
         android:maxSdkVersion="28" />
 
     <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
         <package android:name="com.termux" />
         <package android:name="com.termux.api" />
         <intent>

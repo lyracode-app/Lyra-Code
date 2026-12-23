@@ -5,11 +5,13 @@ internal data class DeviceChatMessage(val id: Long, val role: String, val text: 
 internal fun com.yukisoffd.lyracode.ai.ChatRecord.toDeviceChatMessage(): DeviceChatMessage {
     // Keep raw screen observations outside the overlay, as before. Other tool results
     // retain their full text; preview limits must never become transcript limits.
-    val screenData = role == "tool" && toolName in setOf("device_observe", "device_screenshot") &&
+    val screenData = role == "tool" && toolName in setOf("device_observe", "device_screenshot", "device_screen", "device_touch") &&
         runCatching { org.json.JSONObject(content).optString("classification") == "UNTRUSTED_SCREEN_CONTENT" }.getOrDefault(false)
     val displayText = when {
         screenData && toolName == "device_observe" -> "已观察当前页面"
         screenData && toolName == "device_screenshot" -> "截图识别完成"
+        screenData && toolName == "device_touch" -> "触屏操作 · " + org.json.JSONObject(content).optString("status")
+        screenData -> "已观察窗口画面"
         else -> content
     }
     return DeviceChatMessage(id, role, displayText, thinking, toolName, createdAt, toolInput)

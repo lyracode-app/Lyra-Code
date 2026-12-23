@@ -23,6 +23,27 @@ class ShizukuShellUserService : ISystemShellService.Stub() {
         }
     }
 
+    // Isolate the non-SDK API in the optional Shizuku process. Some OEMs deny injection.
+    private val inputManager by lazy {
+        Class.forName("android.hardware.input.InputManagerGlobal").getMethod("getInstance").invoke(null)!!
+    }
+    private val inject by lazy {
+        inputManager.javaClass.getMethod("injectInputEvent", android.view.InputEvent::class.java, Integer.TYPE)
+    }
+
+    override fun injectTouch(event: android.view.MotionEvent): Boolean {
+        if (event.source != android.view.InputDevice.SOURCE_TOUCHSCREEN) return false
+        // Backpressure matters for MOVE. WAIT_FOR_RESULT can return before the receiver
+        // finishes with the previous pointer transition. Never resubmit on failure.
+        return runCatching {
+            inject.invoke(inputManager, event, WAIT_FOR_FINISH) == true
+        }.getOrDefault(false)
+    }
+
+    private companion object {
+        const val WAIT_FOR_FINISH = 2
+    }
+
     override fun destroy() {
         System.exit(0)
     }

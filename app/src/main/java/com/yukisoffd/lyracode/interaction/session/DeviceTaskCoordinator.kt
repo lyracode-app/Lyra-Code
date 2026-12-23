@@ -154,6 +154,10 @@ internal object DeviceTaskCoordinator {
     @Volatile private var activeAgent: com.yukisoffd.lyracode.ai.OpenAiAgent? = null
 
     @Synchronized
+    fun claimMain(owner: String): Boolean =
+        job?.isCompleted != false && ManualControlController.claimMain(owner)
+
+    @Synchronized
     fun submit(context: Context, rawInput: String, modelSelection: String? = null) {
         if (DeviceQuestionBroker.answer(rawInput.trim())) return
         val current = ManualControlController.state.value
@@ -258,10 +262,10 @@ internal object DeviceTaskCoordinator {
                 provider.nativeExecute = { name, args -> agent.executeFloatingTool(id, name, args) }
                 provider.fullAccessEnabled = { com.yukisoffd.lyracode.interaction.DeviceFullAccess.isEnabled(app) }
                 provider.deviceAvailable = { DeviceInteractionAvailability.isSupported() && settings.deviceInteractionExperimentalEnabled && AccessibilityConnection.connected.value }
-                provider.extended = com.yukisoffd.lyracode.interaction.agent.DeviceExtendedTools(app, settings, agent, id) { provider.ensureSession() }
+                provider.extended = com.yukisoffd.lyracode.interaction.agent.DeviceExtendedTools(app, settings, agent, id, profile) { provider.ensureSession() }
                 provider.capabilityProbe = { provider.extended!!.capabilities() }
                 activeAgent = agent
-                run {
+                try {
                     agent.chat(id, input, profile, profile.selectedModel, userMessagePersisted = true, propagateErrors = true) { delta ->
                         if (delta.forceReload || delta.messageId <= 0L) reloadTranscript()
                         val storedMessage = if (delta.messageId > 0L && ManualControlController.state.value.chat.messages.none { it.id == delta.messageId }) {
@@ -280,6 +284,8 @@ internal object DeviceTaskCoordinator {
                         }
                         publishUpdate(token, id, delta)
                     }
+                } finally {
+                    provider.extended?.mobile?.close()
                 }
                 reloadTranscript()
                 update(token) { it.copy(running = false, status = "已完成") }
@@ -346,7 +352,8 @@ internal object DeviceTaskCoordinator {
     }
 
     @Synchronized
-    fun pause() {
+    fun pause(floatingOnly: Boolean = false) {
+        if (floatingOnly && ManualControlController.state.value.mainDeviceOwner != null) return
         ++generation
         job?.cancel()
         activeAgent?.cancelScopedRequests()
@@ -359,6 +366,7 @@ internal object DeviceTaskCoordinator {
 
     @Synchronized
     fun clearContext() {
+        if (ManualControlController.state.value.mainDeviceOwner != null) return
         pause()
         conversationId = null
         ManualControlController.setApproval(null)

@@ -11,6 +11,8 @@ internal interface ScopedAgentTools {
     val finished: Boolean
     /** User-facing result, persisted after the finishing tool's result. */
     val completionSummary: String? get() = null
+    fun pendingScreenImage(): ScopedScreenImage? = null
+    fun clearScreenImage() {}
     fun definitions(): JSONArray
     fun checkRound()
     suspend fun execute(name: String, arguments: JSONObject): String

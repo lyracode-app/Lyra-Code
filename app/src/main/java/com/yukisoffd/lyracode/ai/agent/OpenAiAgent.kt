@@ -136,6 +136,10 @@ class OpenAiAgent(
     private val linuxGuiTools = com.yukisoffd.lyracode.x11.LinuxGuiToolHandler(context)
 
     internal var scopedTools: ScopedAgentTools? = null
+    // Only ChatController installs this handler. No implicit approval for headless or scheduled agents.
+    internal var mainDeviceApproval: (suspend (ToolApprovalRequest) -> ToolApprovalDecision)? = null
+    private val mainDevices = java.util.concurrent.ConcurrentHashMap<Long, com.yukisoffd.lyracode.interaction.agent.MainDeviceRun>()
+    private fun screenImage(id: Long) = scopedToolsFor(id)?.pendingScreenImage() ?: mainDevices[id]?.pendingImage()
     internal var steerSource: SteerSource = NoOpSteerSource
     internal fun cancelScopedRequests() { if (scopedTools != null) client.dispatcher.cancelAll() }
     private fun scopedToolsFor(conversationId: Long) = scopedTools?.takeIf { it.conversationId == conversationId }
@@ -176,6 +180,7 @@ class OpenAiAgent(
     private val httpAudit = ModelHttpAudit(
         StoreHttpAuditSink(com.yukisoffd.lyracode.data.AuditLogStore(context)),
         File(context.cacheDir, "http-audit"),
+        deviceSession = { scopedTools != null || mainDevices.values.any { it.active } },
     )
     private val client = OkHttpClient.Builder()
         .addInterceptor(ChatGptAuthInterceptor { settings.chatGptAccount })
@@ -758,6 +763,15 @@ class OpenAiAgent(
         var activeAssistantId = 0L
         val runSkills = RunSkills(forcedSkillIds)
         forcedSkillsByConversation[conversationId] = runSkills
+        val deviceRun = mainDeviceApproval?.takeIf {
+            scopedTools == null && !settings.purePromptMode && settings.deviceInteractionExperimentalEnabled &&
+                com.yukisoffd.lyracode.interaction.DeviceInteractionAvailability.isSupported() &&
+                !isSubAgentConversation(conversationId) && !subAgentContexts.containsKey(conversationId)
+        }?.let {
+            com.yukisoffd.lyracode.interaction.agent.MainDeviceRun(context.applicationContext, settings, this,
+                conversationId, profile.copy(selectedModel = model), it)
+        }
+        if (deviceRun != null) mainDevices[conversationId] = deviceRun
         try {
             if (replayPending && !isSubAgentConversation(conversationId) && scopedToolsFor(conversationId) == null) {
                 replayPendingToolCalls(conversationId, profile, model, onUpdate)
@@ -840,6 +854,8 @@ class OpenAiAgent(
                     throw e
                 }
                 currentCoroutineContext().ensureActive()
+                scopedToolsFor(conversationId)?.clearScreenImage()
+                deviceRun?.clearImage()
                 val inputEstimate = estimatedPromptInputTokens(conversationId, assistantId, actualModel)
                 val outputEstimate = estimatedAssistantOutputTokens(result.content, result.thinking, result.rawMessage.toString())
                 val usage = result.providerUsage
@@ -998,6 +1014,10 @@ class OpenAiAgent(
             if (propagateErrors) throw error
         } finally {
             forcedSkillsByConversation.remove(conversationId, runSkills)
+            if (deviceRun != null) {
+                mainDevices.remove(conversationId, deviceRun)
+                deviceRun.close()
+            }
         }
     }
 
@@ -1847,6 +1867,7 @@ class OpenAiAgent(
                 group.forEach { messages.put(it) }
             }
         }
+        if (!mediaGeneration) screenImage(conversationId)?.appendOpenAi(messages)
         return sanitizePromptMessageSequence(messages)
     }
 
@@ -2010,6 +2031,9 @@ class OpenAiAgent(
             add(JSONObject().put("role", "system").put("content", it.systemPrompt))
             if (!it.includesNativeTools) return@buildList
         }
+        mainDevices[conversationId]?.prompt?.takeIf { it.isNotEmpty() }?.let {
+            add(JSONObject().put("role", "system").put("content", it))
+        }
         add(staticSystemMessage())
         if (isSubAgentConversation(conversationId)) add(subAgentStaticSystemMessage())
         add(activeSystemPromptMessage())
@@ -2063,6 +2087,7 @@ class OpenAiAgent(
                 )
             },
         )
+        if (!mediaGeneration) screenImage(conversationId)?.appendAnthropic(output)
         if (supportsDeepSeekFilesApi(profile, model)) deepSeekFilesApi.replaceAnthropicInlineImages(output, profile)
         return output
     }
@@ -2119,7 +2144,7 @@ class OpenAiAgent(
                 )
             },
             toolNameForToolResult = { message -> toolNameForToolResult(message) },
-        )
+        ).also { if (!mediaGeneration) screenImage(conversationId)?.appendGemini(it) }
     }
 
     private fun geminiUserParts(
@@ -2312,7 +2337,12 @@ class OpenAiAgent(
             if (call.name in settings.disabledTools()) return "ERROR: TOOL_DISABLED"
             return it.execute(call.name, args)
         }
-        if (call.name.startsWith("device_")) return "ERROR: DEVICE_FOREGROUND_SESSION_REQUIRED"
+        if (call.name.startsWith("device_")) {
+            if (skipApproval || deviceBridge || floatingBridge || isSubAgentConversation(conversationId) ||
+                subAgentContexts.containsKey(conversationId)) return "BLOCKED: MAIN_CHAT_ONLY"
+            if (call.name in settings.disabledTools()) return "ERROR: TOOL_DISABLED"
+            return mainDevices[conversationId]?.execute(call.name, args) ?: "ERROR: DEVICE_FOREGROUND_SESSION_REQUIRED"
+        }
         val startedAt = System.currentTimeMillis()
         Log.d(
             AGENT_TAG,
@@ -4562,14 +4592,14 @@ class OpenAiAgent(
         if (settings.purePromptMode) JSONArray() else scopedToolsFor(conversationId)?.definitions() ?: toolSchemaFactory.toolDefinitions(
             allowSubAgents = allowSubAgentsFor(conversationId),
             allowedToolNames = allowedToolNamesFor(conversationId),
-        )
+        ).also { mainDevices[conversationId]?.appendTo(it) }
 
     private fun anthropicTools(allowSubAgents: Boolean = false): JSONArray =
         toolSchemaFactory.anthropicTools(allowSubAgents)
 
     private fun anthropicToolsFor(conversationId: Long): JSONArray =
-        if (settings.purePromptMode) JSONArray() else scopedToolsFor(conversationId)?.let { session ->
-            val definitions = session.definitions()
+        if (settings.purePromptMode) JSONArray() else if (scopedToolsFor(conversationId) != null || mainDevices.containsKey(conversationId)) {
+            val definitions = toolDefinitionsFor(conversationId)
             JSONArray().apply {
                 for (index in 0 until definitions.length()) {
                     val function = definitions.getJSONObject(index).getJSONObject("function")
@@ -4578,7 +4608,7 @@ class OpenAiAgent(
                         .put("input_schema", function.getJSONObject("parameters")))
                 }
             }
-        } ?: toolSchemaFactory.anthropicTools(
+        } else toolSchemaFactory.anthropicTools(
             allowSubAgents = allowSubAgentsFor(conversationId),
             allowedToolNames = allowedToolNamesFor(conversationId),
         )
@@ -4587,15 +4617,15 @@ class OpenAiAgent(
         toolSchemaFactory.geminiFunctionDeclarations(allowSubAgents)
 
     private fun geminiFunctionDeclarationsFor(conversationId: Long): JSONArray =
-        if (settings.purePromptMode) JSONArray() else scopedToolsFor(conversationId)?.let { session ->
-            val definitions = session.definitions()
+        if (settings.purePromptMode) JSONArray() else if (scopedToolsFor(conversationId) != null || mainDevices.containsKey(conversationId)) {
+            val definitions = toolDefinitionsFor(conversationId)
             JSONArray().apply {
                 for (index in 0 until definitions.length()) {
                     val function = definitions.getJSONObject(index).getJSONObject("function")
                     put(function.put("parameters", toGeminiSchema(function.getJSONObject("parameters"))))
                 }
             }
-        } ?: toolSchemaFactory.geminiFunctionDeclarations(
+        } else toolSchemaFactory.geminiFunctionDeclarations(
             allowSubAgents = allowSubAgentsFor(conversationId),
             allowedToolNames = allowedToolNamesFor(conversationId),
         )

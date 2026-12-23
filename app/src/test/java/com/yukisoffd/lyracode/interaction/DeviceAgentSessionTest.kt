@@ -2,6 +2,7 @@ package com.yukisoffd.lyracode.interaction
 
 import com.yukisoffd.lyracode.interaction.agent.DeviceInteractionToolProvider
 import com.yukisoffd.lyracode.interaction.model.*
+import com.yukisoffd.lyracode.interaction.mobile.*
 import com.yukisoffd.lyracode.interaction.session.*
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
@@ -14,6 +15,48 @@ import org.junit.Test
 
 class DeviceAgentSessionTest {
     @After fun cleanup() = ManualControlController.stop()
+
+    @Test fun mainDeviceRunExcludesOtherOwnersAndRestoresIdleFloatingChat() {
+        ManualControlController.start()
+        val chat = DeviceChatState(status = "idle")
+        ManualControlController.updateChat(chat)
+        val old = ManualControlController.state.value
+        assertTrue(ManualControlController.claimMain("main"))
+        assertFalse(ManualControlController.claimMain("other"))
+        ManualControlController.releaseMain("other")
+        assertEquals("main", ManualControlController.state.value.mainDeviceOwner)
+        ManualControlController.releaseMain("main")
+        assertEquals(chat, ManualControlController.state.value.chat)
+        assertEquals(old.sessionId, ManualControlController.state.value.sessionId)
+        ManualControlController.updateChat(chat.copy(running = true))
+        assertFalse(ManualControlController.claimMain("main"))
+    }
+
+    @Test fun floatingStopAndExpiryCannotEndOrRestartMainControl() {
+        ManualControlController.start(durationMillis = 10_000L)
+        val floating = ManualControlController.state.value
+        assertTrue(ManualControlController.claimMain("main"))
+        val main = ManualControlController.state.value
+        assertEquals(Long.MAX_VALUE, main.activeUntilEpochMillis)
+        assertFalse(ManualControlController.start())
+        ManualControlController.stopFloating(floating.sessionId)
+        ManualControlController.stopFloating()
+        assertEquals(main, ManualControlController.state.value)
+        ManualControlController.releaseMain("main")
+        assertFalse(ManualControlController.state.value.isActive())
+        ManualControlController.start()
+        ManualControlController.stopFloating(floating.sessionId)
+        assertTrue(ManualControlController.state.value.isActive())
+    }
+
+    @Test fun routineConsentDoesNotCoverRiskyTargetsOnAnyTouchPath() {
+        val touch = TouchPlan(listOf(Stroke(listOf(Point(4, 5)), 0, 60),
+            Stroke(listOf(Point(0, 35), Point(150, 35)), 0, 250)))
+        assertFalse(touch.requiresConfirmation(snapshot("ordinary")))
+        for (label in listOf("发送", "Uninstall", "清空历史", "Publish")) {
+            assertTrue(label, touch.requiresConfirmation(snapshot("risky", nodes = listOf(node("button").copy(text = label)))))
+        }
+    }
 
     @Test fun budgetStopsTimeRoundsActionsAndRepeatedActions() {
         var now = 0L

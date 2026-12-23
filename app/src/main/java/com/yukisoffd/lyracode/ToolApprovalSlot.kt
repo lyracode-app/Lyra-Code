@@ -13,7 +13,7 @@ import kotlinx.coroutines.sync.withLock
  * Requests take turns: while one request is shown, later requests wait in [request], in
  * order, and each is shown only after the one before it is answered or its caller is
  * cancelled. [request] suspends until its own request is answered through [answer]. A request
- * for a conversation in [autoApprovedConversations] is approved at once, except `send_email`,
+ * for a conversation in [autoApprovedConversations] is approved at once, except for mandatory approvals such as `send_email` and device access,
  * which always asks; a waiting request checks this again when its turn comes.
  * [onPendingChanged] receives the request to show, or null when the slot clears.
  *
@@ -78,4 +78,4 @@ internal class ToolApprovalSlot(
 }
 
 internal fun canRememberToolApproval(toolName: String): Boolean =
-    toolName != "send_email" && toolName != BROWSER_PAGE_TOOL
+    toolName != "send_email" && toolName != BROWSER_PAGE_TOOL && !toolName.startsWith("device_")

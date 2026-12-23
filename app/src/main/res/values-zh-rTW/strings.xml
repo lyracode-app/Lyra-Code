@@ -2156,6 +2156,10 @@
     <string name="pet_sound_hint">切換聲音會重新載入目前桌寵</string>
     <string name="pet_volume">音量</string>
     <string name="pet_vision">截圖與模型</string>
+    <string name="main_device_title">允許主對話操作手機嗎？</string>
+    <string name="main_device_active">AI 正在操作手機，點選停止可結束任務</string>
+    <string name="main_device_risk">僅授權本次控制工作階段，60 秒未確認將拒絕。AI 可連續讀取畫面、將截圖傳給下列模型並操作手機，一般步驟不再逐項確認。仍沿用裝置權限和敏感操作限制。可透過執行通知停止。開啟懸浮窗權限後，螢幕邊緣會顯示藍光。</string>
+    <string name="mobile_computer_hint">Mobile Computer Use 可將視窗靜態截圖直接傳給目前對話的主模型。僅在模型支援圖片時開啟。關閉後使用無障礙控制項文字和已設定的視覺模型。對新任務生效。</string>
     <string name="pet_vision_supported">目前模型支援圖片</string>
     <string name="pet_vision_hint">自訂模型可手動開啟；修改後對新任務生效</string>
     <string name="pet_vision_detail">已設定視覺補充模型時優先使用該模型；截圖上傳前會確認。</string>

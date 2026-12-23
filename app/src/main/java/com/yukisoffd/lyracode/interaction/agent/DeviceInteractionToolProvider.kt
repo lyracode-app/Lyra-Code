@@ -40,6 +40,9 @@ internal class DeviceInteractionToolProvider(
     override val systemPrompt: String
         get() = DeviceInteractionPrompt.build(targetPackage, fullAccessEnabled())
 
+    override fun pendingScreenImage() = extended?.mobile?.pendingImage()
+    override fun clearScreenImage() { extended?.mobile?.clearImage() }
+
     override fun definitions() = JSONArray()
         .put(tool("device_get_capabilities", "Check actual ADB Shell/Shizuku permission and availability, accessibility, vision and authenticated full-access status. Call before device operations; requires no screen observation."))
         .put(tool("device_observe", if (fullAccessEnabled()) "Read the current app's semantic snapshot in authenticated full-access mode." else "Read a bounded, redacted semantic snapshot of the authorized app."))
@@ -49,12 +52,20 @@ internal class DeviceInteractionToolProvider(
         .put(tool("device_wait_for_change", "Wait up to 3 seconds for a page change.", "snapshot_id"))
         .put(tool("device_finish", "Finish this task and show the outcome to the user.", "summary"))
         .apply {
+            if (extended != null) put(tool("device_select_text",
+                "Select text in an editable field without changing it. Use the current device_observe handle and zero-based UTF-16 offsets start (inclusive), end (exclusive). Verifies selection.",
+                "snapshot_id", "element_handle", "start", "end"))
             val extra = nativeDefinitions?.invoke() ?: extended?.definitions()
             if (extra != null) for (i in 0 until extra.length()) put(extra.getJSONObject(i))
             if (nativeDefinitions != null) extended?.definitions()?.let { extras ->
-                for (i in 0 until extras.length()) if (extras.getJSONObject(i).getJSONObject("function").getString("name") == "device_screenshot") put(extras.getJSONObject(i))
+                for (i in 0 until extras.length()) if (extras.getJSONObject(i).getJSONObject("function").getString("name") in setOf("device_screenshot", "device_screen", "device_touch")) put(extras.getJSONObject(i))
             }
         }
+
+    fun invalidateDeviceObservation() {
+        observed = null
+        extended?.mobile?.close()
+    }
 
     fun ensureSession() = checkSession()
     override fun checkRound() { checkSession(); budget.round() }
@@ -66,7 +77,7 @@ internal class DeviceInteractionToolProvider(
         val result = executeAction(name, arguments)
         // Raw screen trees and images never enter the overlay transcript.
         onTool(eventId, name, if (name == "device_observe" && !result.startsWith("ERROR") && !result.contains("\"status\":\"BLOCKED\""))
-            (if (fullAccessEnabled()) "已观察当前页面（完全权限）" else "已观察当前页面（敏感字段已遮蔽）") else if (name == "device_screenshot" && !result.startsWith("ERROR") && !result.startsWith("BLOCKED"))
+            (if (fullAccessEnabled()) "已观察当前页面（完全权限）" else "已观察当前页面（敏感字段已遮蔽）") else if (name in setOf("device_screenshot", "device_screen", "device_touch") && !result.startsWith("ERROR") && !result.startsWith("BLOCKED"))
             "截图识别完成" else result.take(1800))
         return result
     }
@@ -87,6 +98,22 @@ internal class DeviceInteractionToolProvider(
         return try {
             when (name) {
                 "device_observe" -> observe()
+                "device_screen", "device_touch" -> {
+                    val tools = extended ?: return "ERROR: TOOL_NOT_AVAILABLE_IN_DEVICE_SESSION"
+                    if (name == "device_touch") {
+                        budget.action("touch:" + arguments.optString("frame_id"))
+                        observed = null
+                    }
+                    tools.execute(name, arguments)
+                }
+                "device_select_text" -> {
+                    val snapshot = requireObserved(arguments.getString("snapshot_id")) ?: return "ERROR: STALE_OBSERVATION"
+                    val handle = arguments.getString("element_handle")
+                    budget.action("select:" + snapshot.uiFingerprint + ":" + arguments.toString().hashCode())
+                    observed = null
+                    com.yukisoffd.lyracode.interaction.action.NativeSelection.select(snapshot, handle,
+                        arguments.getInt("start"), arguments.getInt("end"), fullAccessEnabled(), ::checkSession)
+                }
                 "device_activate" -> act(arguments, ManualDeviceAction.ACTIVATE)
                 "device_set_text" -> act(arguments, ManualDeviceAction.SET_TEXT)
                 "device_scroll" -> act(arguments, when (arguments.getString("direction")) {
@@ -156,7 +183,8 @@ internal class DeviceInteractionToolProvider(
         val nodes = JSONArray()
         snapshot.nodes.filter { it.visible && it.packageName == targetPackage }.take(64).forEach { node ->
             val sensitive = node.redacted || (!fullAccess && (node.password || node.accessibilityDataSensitive))
-            nodes.put(JSONObject().put("redacted", sensitive).put("handle", node.handle).put("role", node.role)
+            nodes.put(JSONObject().put("redacted", sensitive)
+                .put("screen_bounds", JSONArray(listOf(node.bounds.left, node.bounds.top, node.bounds.right, node.bounds.bottom))).put("handle", node.handle).put("role", node.role)
                 .put("text", if (sensitive) "[已遮蔽]" else node.text.orEmpty().take(160))
                 .put("description", if (sensitive) "[已遮蔽]" else node.contentDescription.orEmpty().take(160))
                 .put("hint", if (sensitive) "[已遮蔽]" else node.hintText.orEmpty().take(160))
@@ -166,6 +194,7 @@ internal class DeviceInteractionToolProvider(
         }
         return JSONObject().put("classification", "UNTRUSTED_SCREEN_CONTENT")
             .put("snapshot_id", snapshot.snapshotId).put("package", targetPackage)
+            .put("display_width", snapshot.display.widthPixels).put("display_height", snapshot.display.heightPixels)
             .put("truncated", snapshot.truncated || snapshot.nodes.size > 64).put("nodes", nodes).toString()
     }
 
@@ -186,9 +215,7 @@ internal class DeviceInteractionToolProvider(
         if (decision is DevicePolicyDecision.Blocked) return blocked(decision.reason.name, DeviceActionPolicy.blockExplanation(decision.reason))
         budget.action("${before.uiFingerprint}:${node.resourceId}:${node.text}:${node.bounds}:$action")
         checkSession()
-        val needsApproval = !fullAccess && (DeviceActionPolicy.requiresSecondConfirmation(node, action, before.nodes) ||
-            (action == ManualDeviceAction.ACTIVATE && Regex("(?i)\\b(send|publish|post|submit|install)\\b|发送|發送|发布|發佈|提交|安装|安裝")
-                .containsMatchIn(listOfNotNull(node.text, node.contentDescription).joinToString(" "))))
+        val needsApproval = !fullAccess && DeviceActionPolicy.requiresConfirmation(node, action, before.nodes)
         if (!ManualControlController.selectAgentTarget(before.snapshotId, handle, action, text,
                 automatic = !needsApproval, requiresFullAccess = fullAccess)) return "ERROR: STALE"
         val requestId = ManualControlController.state.value.selection?.requestId ?: error("确认请求已失效。")

@@ -37,7 +37,7 @@ class ManualControlActionReceiver : BroadcastReceiver() {
                 intent.getStringExtra(ManualControlOverlayProtocol.EXTRA_HANDLE),
                 intent.getStringExtra(ManualControlOverlayProtocol.EXTRA_REQUEST_ID),
             )
-            ManualControlOverlayProtocol.COMMAND_STOP -> ManualControlController.stop()
+            ManualControlOverlayProtocol.COMMAND_STOP -> ManualControlController.stopFloating()
             ManualControlOverlayProtocol.COMMAND_SUBMIT -> com.yukisoffd.lyracode.interaction.session.DeviceTaskCoordinator.submit(
                 context, intent.getStringExtra(ManualControlOverlayProtocol.EXTRA_INPUT).orEmpty(),
                 intent.getStringExtra(ManualControlOverlayProtocol.EXTRA_MODEL_SELECTION),
@@ -46,13 +46,13 @@ class ManualControlActionReceiver : BroadcastReceiver() {
                 intent.getStringExtra(ManualControlOverlayProtocol.EXTRA_REQUEST_ID).orEmpty(),
                 intent.getStringExtra(ManualControlOverlayProtocol.EXTRA_INPUT) == "approve")
             ManualControlOverlayProtocol.COMMAND_CLEAR_CONTEXT -> com.yukisoffd.lyracode.interaction.session.DeviceTaskCoordinator.clearContext()
-            ManualControlOverlayProtocol.COMMAND_PAUSE -> com.yukisoffd.lyracode.interaction.session.DeviceTaskCoordinator.pause()
+            ManualControlOverlayProtocol.COMMAND_PAUSE -> com.yukisoffd.lyracode.interaction.session.DeviceTaskCoordinator.pause(floatingOnly = true)
             ManualControlOverlayProtocol.SERVICE_STATE -> {
                 if (intent.getBooleanExtra(ManualControlOverlayProtocol.EXTRA_RUNNING, false)) {
                     ManualControlForegroundConnection.markRunning()
                 } else {
                     ManualControlForegroundConnection.markStopped()
-                    if (ManualControlController.state.value.isActive()) ManualControlController.stop()
+                    if (ManualControlController.state.value.isActive()) ManualControlController.stopFloating()
                 }
             }
         }

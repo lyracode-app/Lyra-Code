@@ -1,6 +1,8 @@
 package com.yukisoffd.lyracode
 
 import com.yukisoffd.lyracode.ai.ToolApprovalDecision
+import com.yukisoffd.lyracode.interaction.agent.MainDeviceGate
+import kotlinx.coroutines.test.advanceTimeBy
 import com.yukisoffd.lyracode.ai.ToolApprovalRequest
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
@@ -21,6 +23,34 @@ class ToolApprovalSlotTest {
 
     private fun request(conversationId: Long, toolName: String = "write_file") =
         ToolApprovalRequest(conversationId, toolName, "{}", "summary", "risk")
+
+    @Test fun deviceApprovalTimesOutAndCannotBeReplayedOrAutoApproved() = runTest {
+        autoApproved += 1L
+        val gate = MainDeviceGate()
+        val ask = async { gate.ask(request(1L, "device_start"), slot::request) }
+        runCurrent()
+        val pending = slot.current!!
+        assertFalse(canRememberToolApproval(pending.request.toolName))
+        advanceTimeBy(60_001L)
+        assertFalse(ask.await())
+        assertNull(slot.current)
+        assertFalse(slot.answer(pending.id, ToolApprovalDecision.Approved))
+        assertFalse(gate.ask(request(1L, "device_start")) { error("second prompt") })
+    }
+
+    @Test fun deviceApprovalOnlyAppliesToOneSessionAndDenialBlocksRetry() = runTest {
+        val gate = MainDeviceGate()
+        val ask = async { gate.ask(request(1L, "device_start"), slot::request) }
+        runCurrent()
+        slot.answer(slot.current!!.id, ToolApprovalDecision(true, rememberForConversation = true))
+        assertTrue(ask.await())
+        assertFalse(1L in autoApproved)
+        val next = async { gate.ask(request(1L, "device_start"), slot::request) }
+        runCurrent()
+        slot.answer(slot.current!!.id, ToolApprovalDecision(false))
+        assertFalse(next.await())
+        assertFalse(gate.ask(request(1L, "device_start")) { error("retry after denial") })
+    }
 
     @Test
     fun answerCompletesTheShownRequestAndClearsTheSlot() = runTest {

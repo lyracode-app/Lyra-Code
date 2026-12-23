@@ -41,6 +41,7 @@ internal data class ManualControlState(
     val chat: DeviceChatState = DeviceChatState(),
     val approval: DeviceApproval? = null,
     val petEvent: String? = null,
+    val mainDeviceOwner: String? = null,
 ) {
     fun isActive(nowEpochMillis: Long = System.currentTimeMillis()): Boolean =
         activeUntilEpochMillis > nowEpochMillis
@@ -54,13 +55,15 @@ internal object ManualControlController {
     private val _state = MutableStateFlow(ManualControlState())
     val state: StateFlow<ManualControlState> = _state.asStateFlow()
     private var expiryJob: Job? = null
+    private var parkedFloating: ManualControlState? = null
     var fullAccessEnabled: () -> Boolean = { false }
 
     @Synchronized
     fun start(
         nowEpochMillis: Long = System.currentTimeMillis(),
         durationMillis: Long = DEFAULT_DURATION_MILLIS,
-    ) {
+    ): Boolean {
+        if (_state.value.mainDeviceOwner != null) return false
         expiryJob?.cancel()
         val boundedDuration = if (durationMillis <= 0) 0L else durationMillis.coerceIn(10_000L, 180_000L)
         _state.value = ManualControlState(
@@ -68,14 +71,55 @@ internal object ManualControlController {
             sessionId = sessions.incrementAndGet(),
             status = ManualControlStatus.OBSERVING,
         )
+        val sessionId = _state.value.sessionId
         expiryJob = if (boundedDuration == 0L) null else scope.launch {
             delay(boundedDuration)
+            stopFloating(sessionId)
+        }
+        return true
+    }
+
+    /** Lifecycle messages from the floating process never own the main chat's lease. */
+    @Synchronized
+    fun stopFloating(expectedId: Long? = null) {
+        val current = _state.value
+        if (current.mainDeviceOwner != null) {
+            if (expectedId == null || expectedId == parkedFloating?.sessionId) {
+                parkedFloating = null
+                expiryJob?.cancel()
+                expiryJob = null
+            }
+        } else if (expectedId == null || expectedId == current.sessionId) {
             stop()
         }
     }
 
+    /** One input owner. Preserve an idle floating chat without publishing main-chat state to it. */
+    @Synchronized
+    fun claimMain(owner: String): Boolean {
+        val old = _state.value
+        if (old.mainDeviceOwner != null || old.chat.running || old.selection != null || old.approval != null) return false
+        parkedFloating = old.takeIf { it.isActive() }
+        _state.value = ManualControlState(
+            activeUntilEpochMillis = Long.MAX_VALUE,
+            sessionId = sessions.incrementAndGet(), mainDeviceOwner = owner,
+            status = ManualControlStatus.OBSERVING, chat = DeviceChatState(running = true),
+        )
+        return true
+    }
+
+    @Synchronized
+    fun releaseMain(owner: String) {
+        if (_state.value.mainDeviceOwner != owner) return
+        val old = parkedFloating
+        parkedFloating = null
+        _state.value = if (old?.isActive() == true) old.copy(latestSnapshot = null, targetPackage = null,
+            status = ManualControlStatus.OBSERVING) else ManualControlState()
+    }
+
     @Synchronized
     fun stop() {
+        parkedFloating = null
         expiryJob?.cancel()
         expiryJob = null
         _state.value = ManualControlState(status = ManualControlStatus.CANCELLED)

@@ -2073,6 +2073,10 @@
     <string name="pet_sound_hint">Changing this reloads the current pet.</string>
     <string name="pet_volume">Volume</string>
     <string name="pet_vision">Screenshots and models</string>
+    <string name="main_device_title">Allow this chat to control your phone?</string>
+    <string name="main_device_active">AI is controlling your phone. Tap Stop to end the task.</string>
+    <string name="main_device_risk">For this control session, AI can repeatedly read the screen, send screenshots to the listed models and operate your phone without confirming each routine step. Existing device permissions and sensitive action restrictions still apply. Approval expires after 60 seconds. Stop from the running notification. Overlay permission enables the blue screen border.</string>
+    <string name="mobile_computer_hint">Mobile Computer Use can send still window images directly to the current chat model. Enable only for models that accept images. Otherwise use accessibility labels and the configured vision model. Applies to new tasks.</string>
     <string name="pet_vision_supported">Current model supports images</string>
     <string name="pet_vision_hint">Enable manually for custom models. Applies to new tasks.</string>
     <string name="pet_vision_detail">A configured supplementary vision model takes priority. Screenshot uploads require confirmation.</string>
