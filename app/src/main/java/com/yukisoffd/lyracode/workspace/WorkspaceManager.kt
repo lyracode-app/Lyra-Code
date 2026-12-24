@@ -101,8 +101,9 @@ class WorkspaceManager(
         fileIndexer.invalidate()
     }
 
-    fun termuxRootPath(): String? {
-        val uri = rootUri() ?: return null
+    fun termuxRootPath(): String? = rootUri()?.let(::localRootPath)
+
+    internal fun localRootPath(uri: Uri): String? {
         if (uri.scheme == ProotWorkspace.SCHEME) {
             return runCatching { ProotWorkspace.directory(context, uri).absolutePath }.getOrNull()
         }

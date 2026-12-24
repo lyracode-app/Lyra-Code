@@ -85,6 +85,7 @@ internal fun AboutSoftwareScreen(
     onOpenLicenses: () -> Unit,
     onOpenGitHubAcceleration: (String) -> Unit,
     onOpenUpdateManagement: () -> Unit,
+    onOpenLiveMemory: () -> Unit = {},
     onOpenSponsorDevelopment: () -> Unit = {},
     onOpenDeveloperWall: () -> Unit = {},
     updateInfoState: MutableState<AppUpdateInfo?> = remember { mutableStateOf(null) },
@@ -347,6 +348,8 @@ internal fun AboutSoftwareScreen(
             KimiSectionLabel(uiText(R.string.section_build_info))
             KimiCardBox {
                 KimiMenuRow(Icons.Default.PhoneAndroid, uiText(R.string.title_device_info), "${Build.MANUFACTURER} ${Build.MODEL}", onClick = onOpenDeviceInfo)
+                KimiDivider()
+                KimiMenuRow(Icons.Default.Memory, uiText(R.string.live_memory_title), uiText(R.string.live_memory_description), onClick = onOpenLiveMemory)
                 KimiDivider()
                 KimiMenuRowWithLongClick(
                     Icons.Default.CloudDownload,
