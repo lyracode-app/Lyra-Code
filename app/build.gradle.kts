@@ -131,8 +131,8 @@ android {
         applicationId = "com.yukisoffd.lyracode"
         minSdk = 26
         targetSdk = 37
-        versionCode = 98
-        versionName = "4.4.1"
+        versionCode = 99
+        versionName = "4.4.2"
 
         if (!enableAbiSplits) {
             ndk {
