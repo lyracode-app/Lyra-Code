@@ -1,3 +1,44 @@
+# Lyra .9 upstream commits
+
+Merged from master on 2026-12-25.
+
+- `313522956f1b189a231ae26e06b345c323eb8f44` path: reach paths behind directories that cannot be stat()'d
+- `f19f447efd46517e8ded09f54711900cd854f623` event: kill the tracees when PRoot itself is killed
+- `b9e6d7ded49a460e476937b1f421bf2e6d0ad99c` event: unblock the signals PRoot handles
+- `dd0827cf08ced90806dba1255c063519f9b9e12d` netlink: put the replies in the receive queue of the emulated socket
+- `8b7be75dc8a928fb9bc06b16f553a8776e51b035` path: rule out bindings without comparing whole paths
+- `36672791c2c5ffd5ff45c70210c06f6773bb5b1c` pipe_shadow: keep the timer running across events
+- `ec7cad07f7d8354661d13438584b6dd18dcf8910` tracee: give a new child the ABI of its parent on x86_64
+- `aa04975c8b1945edb0ec1b28d82cf94c4052d20b` tracee: don't wait for the end of a clone(2) in the new child
+- `cd5e89618720edde4569d081247e2383291dc973` seccomp: filter some syscalls by their arguments
+- `8445136445e5eece2edd959507fac447b846f716` syscall: finish the syscalls PRoot answers at their first stop
+- `568193a6cd9f0c67d239f9c8ada58c0cf81db1cf` reg: name the syscalls that finish at their first stop in the log
+- `514721dcc6d42f991fc24538660997934c791050` tests: wait for the next server in test-5e7a398d
+- `6d19f1fe515a0c2ac4394175c23f801db4b5790a` syscall: make the stat(2) family in place of the tracee
+- `0d19bc17f5215b82f1f3dcc37580a98b8a039570` syscall: make readlink(2) in place of the tracee
+- `1c151a7fdfcf2c8226b5f940e242d1d1edebb757` event: keep the exit stage of a fork on kernels before Linux 4.8
+- `335b607b01cda1b9fef203ba08a2beb4e7978778` link2symlink: count the links of a descriptor with fstatat
+- `d9c261f385bec50db91c59fc02e9d271eeae260d` ptrace: forget the dead tracees that the kernel reported
+- `b1d5bc983ff1ea3cc5a75f014573c923bf2925d9` link2symlink: leave a removed file without links
+- `e702a65d0d3cec1e117bcf9d1d2667808efcbe52` ptrace: report the death of a tracee to a tracer that ignores SIGCHLD
+- `106125947cd66258fa27b03837046f69e58a5cd0` tracee: don't lose the new processes of a nested PRoot
+- `9feea11cc5bc342af8eddc86c1c90782116a55f0` ptrace: deliver signals to a tracer that is waiting
+- `334e5204577288cb7c526be65b6668afde0aae95` syscall: don't get stuck on a pipe that a tracee splices
+- `467602becbcdc6a5eb82bd47ac3a70f269fbc04c` tracee: kill the new children whose creator died too early
+- `50d66134d0d9753a7fd7dfa70d243997093633a1` tracee: don't wait for a killed vfork(2) before Linux 3.3
+- `c512f862cacd5272a9ec8918ad5b44efa3ee2d59` socket: translate sendto(2) on ARM before Linux 3.6
+- `fc34724b5b625eb679ba85ee83f585bb2fcb8391` netlink: report the size of a peeked message before Linux 3.4
+- `c7bbe8a635193fdadd3d28d5b654d737212ac3f6` exit: find the program of a nested PRoot before Linux 3.7
+- `6957a7859ec0207d141af76c6586f45508486f5e` tests: don't require what Linux 3.1 doesn't support
+- `d42e59b62f7c92d6aacfe2088bd40949f196c350` ashmem_memfd: don't write into the tracee on ftruncate(2)
+- `b8e390d58c29ba07fa9976962684807db630bbb7` seccomp: pass the right length to ftruncate64(2)
+- `4cb7d24d5640ce96c165a0cc34d7173b0fc1adae` ashmem_memfd: support ftruncate64(2) and fstat64(2)
+- `a6d79ec24a5392307eff0bb9898bd6a8e313211d` statx: don't emulate a syscall blocked by SIGSYS twice
+- `fa47fd4c66b41e39eff32b3d0f2e168f283b0aaa` seccomp: don't repeat the syscall made after a SIGSYS
+- `0e82489b969f36f41582f1911d01cae817438a42` ashmem_memfd: support statx(2)
+- `9fe20ae3ab63464e6a01fc8a65ebcd5fe277cdc7` ashmem_memfd: support newfstatat(2)
+- `03b831a8bbe91e2ee9501d4cdd1f3ef32b99f12a` statx: report the device of the file when emulated
+
 # Lyra .8 upstream commits
 
 Merged from master on 2026-11-30.

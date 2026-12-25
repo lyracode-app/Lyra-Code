@@ -54,14 +54,14 @@ extern int set_sysarg_path(Tracee *tracee, const char path[PATH_MAX], Reg reg);
 extern int set_sysarg_data(Tracee *tracee, const void *tracer_ptr, word_t size, Reg reg);
 
 extern void translate_syscall(Tracee *tracee);
+extern bool translate_whole_syscall(Tracee *tracee);
 extern int  translate_syscall_enter(Tracee *tracee);
 extern void translate_syscall_exit(Tracee *tracee);
 extern bool is_voided_syscall(const Tracee *tracee, RegVersion version);
 
 extern void handle_netlink_reply_exit(Tracee *tracee, int fd, bool msghdr,
 				      word_t buffer, word_t size, int flags);
-extern void finish_fake_netlink_connect(Tracee *tracee, int fd);
-extern void record_netlink_socket(Tracee *tracee, int result);
+extern void record_netlink_socket(Tracee *tracee, int result, bool socketcall);
 
 extern void apply_emulated_mount(Tracee *tracee);
 extern void apply_emulated_pivot_root(Tracee *tracee);

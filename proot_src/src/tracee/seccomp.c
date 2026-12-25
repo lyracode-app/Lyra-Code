@@ -78,6 +78,19 @@ static void set_original_regs_after_seccomp(Tracee *tracee)
 }
 
 /**
+ * Make the syscalls that extensions chained to the one that raised the
+ * SIGSYS, while it was emulated right here: there's no exit stage to
+ * make them.  The last one gives the tracee its registers back, from
+ * the ORIGINAL ones: set_original_regs_after_seccomp() has to be called
+ * first.
+ */
+static void make_chained_syscalls_after_seccomp(Tracee *tracee)
+{
+	chain_next_syscall(tracee);
+	push_specific_regs(tracee, false);
+}
+
+/**
  * Handle SIGSYS signal that was caused by system seccomp policy.
  *
  * Return 0 to swallow signal or SIGSYS to deliver it to process.
@@ -115,21 +128,33 @@ int handle_seccomp_event(Tracee* tracee)
 #endif
 	tracee->restore_sysarg1_after_sigsys = false;
 
-	/* Save regs so they can be restored at end of replaced call.  */
-	save_current_regs(tracee, ORIGINAL_SECCOMP_REWRITE);
-
 	/* X86 uses orig_rax when selecting syscall,
 	 * however at this point we are after syscall has been rejected
-	 * and orig_rax was reset to -1.  */
+	 * and orig_rax was reset to -1 (before Linux 4.8).  */
 #if defined(ARCH_X86_64)
 	tracee->_regs[CURRENT].orig_rax = tracee->_regs[CURRENT].rax;
 #elif defined(ARCH_X86)
 	tracee->_regs[CURRENT].orig_eax = tracee->_regs[CURRENT].eax;
 #endif
 
+	/* Save regs so they can be restored at end of replaced call.
+	 * That includes orig_rax: if a signal interrupts this call, the
+	 * kernel then handles its result as the one of a syscall, ie. it
+	 * restarts the original one or makes it fail with EINTR.  */
+	save_current_regs(tracee, ORIGINAL_SECCOMP_REWRITE);
+
 	print_current_regs(tracee, 3, "seccomp SIGSYS");
 
-	return handle_seccomp_event_common(tracee);
+	ret = handle_seccomp_event_common(tracee);
+
+#ifdef HAS_POKEDATA_WORKAROUND
+	/* Writing in the tracee with this workaround cancels the syscall
+	 * the tracee is entering, but there's none here: don't make the
+	 * next one twice.  */
+	tracee->pokedata_workaround_cancelled_syscall = false;
+#endif
+
+	return ret;
 }
 
 void fix_and_restart_enosys_syscall(Tracee* tracee)
@@ -626,6 +651,8 @@ static int handle_seccomp_event_common(Tracee *tracee)
 	{
 		set_original_regs_after_seccomp(tracee);
 		set_result_after_seccomp(tracee, handle_statx_syscall(tracee, true));
+		if (has_chained_syscalls(tracee))
+			make_chained_syscalls_after_seccomp(tracee);
 		break;
 	}
 
@@ -635,10 +662,22 @@ static int handle_seccomp_event_common(Tracee *tracee)
 			set_result_after_seccomp(tracee, -ENOSYS);
 			break;
 		}
+
+		/* Only 32-bit tracees have ftruncate64(2): its 64-bit
+		 * length is made of two registers, the first of which
+		 * has to be even on ARM.  Keep the sign: the kernel
+		 * refuses negative lengths.  */
+		const int64_t length = (int32_t) peek_reg(tracee, CURRENT, SYSARG_2);
+
 		set_sysnum(tracee, PR_ftruncate64);
-		poke_reg(tracee, SYSARG_3, peek_reg(tracee, CURRENT, SYSARG_2));
+#if defined(ARCH_ARM_EABI) || defined(ARCH_ARM64)
 		poke_reg(tracee, SYSARG_2, 0);
-		poke_reg(tracee, SYSARG_4, 0);
+		poke_reg(tracee, SYSARG_3, (uint32_t) length);
+		poke_reg(tracee, SYSARG_4, (uint32_t) (length >> 32));
+#else
+		poke_reg(tracee, SYSARG_2, (uint32_t) length);
+		poke_reg(tracee, SYSARG_3, (uint32_t) (length >> 32));
+#endif
 		restart_syscall_after_seccomp(tracee);
 		break;
 	}

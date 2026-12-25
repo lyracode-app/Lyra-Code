@@ -40,4 +40,4 @@ cmake --build build/android-arm64
 - 本仓库的适配修改：以 GPLv3 协议分发（见 `LICENSE`）。
 - 附带的 `talloc-2.5.0`：LGPLv3 协议（见 `talloc-2.5.0/LICENSE`）。
 
-See [android/README.md](android/README.md) for the Lyra .5 dual-ABI build, the 21 upstream fixes through e2d843e, and Android runtime regression checks.
+双架构构建、上游更新和 Android 运行时测试见 [android/README.md](android/README.md)。

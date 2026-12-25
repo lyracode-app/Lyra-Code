@@ -36,6 +36,7 @@
 #include <sys/xattr.h>   /* getxattr(2), */
 #include <sys/uio.h>     /* UIO_MAXIOV, */
 #include <linux/net.h>   /* SYS_*, */
+#include <linux/netlink.h> /* struct sockaddr_nl, */
 #include <stdint.h>      /* uint8_t, uint32_t, int32_t, */
 #include <talloc.h>      /* talloc_*, */
 
@@ -44,6 +45,9 @@
 #include "tracee/mem.h"
 #include "tracee/abi.h"
 #include "tracee/reg.h"
+#include "tracee/event.h"
+#include "syscall/sysnum.h"
+#include "syscall/chain.h"
 #include "path/binding.h"
 #include "path/temp.h"
 #include "path/path.h"
@@ -876,6 +880,74 @@ static int push_data(Tracee *tracee, const void *data, size_t size, word_t *addr
 	return write_data(tracee, *address, data, size);
 }
 
+#if defined(ARCH_ARM_EABI)
+/**
+ * Replace the sendto(2) @tracee is entering with the sendmsg(2) that
+ * does the same, but to the struct sockaddr_un at @address.  Before
+ * Linux 3.6, a tracer can't change the 5th and 6th arguments of a
+ * syscall on ARM: the kernel had copied them to its stack before the
+ * enter stage, only the first four were read again after it.  This
+ * function returns -errno if an error occurred, otherwise 1.
+ */
+static int replace_sendto_with_sendmsg(Tracee *tracee, word_t address)
+{
+	const size_t sizeof_iovec = 2 * sizeof(word_t);
+	word_t data[2 + 7] = {
+		/* struct iovec */
+		peek_reg(tracee, CURRENT, SYSARG_2),
+		peek_reg(tracee, CURRENT, SYSARG_3),
+		/* struct msghdr */
+		address,
+		sizeof(struct sockaddr_un),
+		0 /* the address of the struct iovec, see below */,
+		1,
+	};
+	word_t data_address;
+	int status;
+
+	data_address = alloc_mem(tracee, sizeof(data));
+	if (data_address == 0)
+		return -EFAULT;
+	data[4] = data_address;
+
+	status = write_data(tracee, data_address, data, sizeof(data));
+	if (status < 0)
+		return status;
+
+	set_sysnum(tracee, PR_sendmsg);
+	poke_reg(tracee, SYSARG_2, data_address + sizeof_iovec);
+	poke_reg(tracee, SYSARG_3, peek_reg(tracee, CURRENT, SYSARG_4));
+
+	return 1;
+}
+#endif
+
+/**
+ * Translate the destination of the sendto(2) @tracee is entering, see
+ * translate_send_address().  This function returns -errno if an error
+ * occurred, 0 if nothing was changed, otherwise 1.
+ */
+int translate_sendto_enter(Tracee *tracee)
+{
+	word_t address = peek_reg(tracee, CURRENT, SYSARG_5);
+	int status;
+
+	status = translate_send_address(tracee, &address,
+					(int) peek_reg(tracee, CURRENT, SYSARG_6));
+	if (status <= 0)
+		return status;
+
+#if defined(ARCH_ARM_EABI)
+	if (is_kernel_older_than(3, 6))
+		return replace_sendto_with_sendmsg(tracee, address);
+#endif
+
+	poke_reg(tracee, SYSARG_5, address);
+	poke_reg(tracee, SYSARG_6, sizeof(struct sockaddr_un));
+
+	return 1;
+}
+
 /**
  * Translate the destination of the struct msghdr currently stored in
  * the @tracee memory at the given @address, see
@@ -1290,23 +1362,71 @@ bool prepare_recvmmsg_exit(Tracee *tracee, int fd, word_t address, word_t vlen)
 }
 
 /**
+ * Write the source of the message @tracee received on a fake netlink
+ * socket at @sock_addr, @max_size bytes at most, and its length at
+ * @size_addr: the kernel's address, as netlink reports it, rather than
+ * the one of the socket PRoot sends the replies from (see
+ * deliver_fake_netlink_reply() in enter.c).  Callers drop messages
+ * from any other port, glibc for one.  This function returns -errno if
+ * an error occurred, otherwise 0.
+ */
+static int write_netlink_source(Tracee *tracee, word_t sock_addr, word_t size_addr,
+				word_t max_size)
+{
+	struct sockaddr_nl address;
+	word_t size;
+
+	memset(&address, 0, sizeof(address));
+	address.nl_family = AF_NETLINK;
+
+	size = MIN(max_size, sizeof(address));
+	if (size > 0 && write_data(tracee, sock_addr, &address, size) < 0)
+		return -EFAULT;
+
+	poke_int32(tracee, size_addr, sizeof(address));
+	if (errno != 0)
+		return -errno;
+
+	return 0;
+}
+
+/**
+ * Translate the source of a message @tracee received, see
+ * translate_recvfrom_exit(), at @sock_addr (@max_size bytes at most),
+ * whose length is at @size_addr.  This function returns -errno if an
+ * error occurred, otherwise 0.
+ */
+static int translate_source_exit(Tracee *tracee, word_t sock_addr, word_t size_addr,
+				 word_t max_size)
+{
+	if (tracee->recv_fake_netlink)
+		return write_netlink_source(tracee, sock_addr, size_addr, max_size);
+
+	return translate_socketcall_exit(tracee, sock_addr, size_addr, max_size);
+}
+
+/**
  * Detranslate the source of the message @tracee received through
  * recvfrom(2), as translate_socketcall_exit() does for getsockname(2),
  * now that the kernel returned @result: the guest can reply to it,
- * see translate_send_address().  See prepare_recvfrom_exit() for the
- * meaning of @address and @size_address.
+ * see translate_send_address().  On a fake netlink socket, the source
+ * becomes the kernel's instead (see "recv_fake_netlink" in Tracee).
+ * See prepare_recvfrom_exit() for the meaning of @address and
+ * @size_address.
  */
 void translate_recvfrom_exit(Tracee *tracee, word_t address, word_t size_address, int result)
 {
 	uint32_t *sizes = tracee->recv_name_sizes;
 
 	if (sizes == NULL)
-		return;
+		goto end;
 
 	if (result >= 0)
-		(void) translate_socketcall_exit(tracee, address, size_address, sizes[0]);
+		(void) translate_source_exit(tracee, address, size_address, sizes[0]);
 
 	TALLOC_FREE(tracee->recv_name_sizes);
+end:
+	tracee->recv_fake_netlink = false;
 }
 
 /**
@@ -1319,16 +1439,90 @@ void translate_recvmsg_exit(Tracee *tracee, word_t address, int result)
 	word_t name;
 
 	if (sizes == NULL)
-		return;
+		goto end;
 
 	if (result >= 0) {
 		name = peek_word(tracee, address);
 		if (errno == 0 && name != 0)
-			(void) translate_socketcall_exit(tracee, name, address + sizeof_word(tracee),
-							sizes[0]);
+			(void) translate_source_exit(tracee, name, address + sizeof_word(tracee),
+						     sizes[0]);
 	}
 
 	TALLOC_FREE(tracee->recv_name_sizes);
+end:
+	tracee->recv_fake_netlink = false;
+}
+
+/* Where prepare_peeked_size_exit() makes the kernel write a message: as
+ * many times as needed over this number of bytes.  */
+#define PEEK_BUFFER_SIZE 512
+
+/**
+ * Prepare the measure of the message @tracee is about to receive from an
+ * AF_UNIX socket that stands for a netlink one, with recvfrom(2) or
+ * recvmsg(2) and @flags; it is @max_size bytes long at most.  Netlink
+ * sockets report the length of the whole message when MSG_TRUNC is set,
+ * no matter the size of the buffer: libnetlink of iproute2, sd-netlink
+ * of systemd, ... get the size of the buffer to allocate that way, along
+ * with MSG_PEEK.  AF_UNIX ones do so since Linux 3.4 only: the number of
+ * bytes copied was reported before, that is none in this case, which
+ * means the end of the file.  This isn't done for recv(2) and
+ * socketcall(2), nor when MSG_TRUNC is used without MSG_PEEK: the
+ * message is gone then.  This function returns whether the exit stage
+ * has to call translate_peeked_size_exit().
+ */
+bool prepare_peeked_size_exit(Tracee *tracee, size_t max_size, int flags)
+{
+	const size_t nb_buffers = (max_size + PEEK_BUFFER_SIZE - 1) / PEEK_BUFFER_SIZE;
+	const size_t sizeof_iovecs = nb_buffers * 2 * sizeof_word(tracee);
+	const size_t size = SIZEOF_MSGHDR(tracee) + sizeof_iovecs;
+	word_t address;
+	uint8_t *data;
+	size_t i;
+
+	if (   (flags & (MSG_PEEK | MSG_TRUNC)) != (MSG_PEEK | MSG_TRUNC)
+	    || !is_kernel_older_than(3, 4))
+		return false;
+
+	data = talloc_zero_size(tracee->ctx, size);
+	if (data == NULL)
+		return false;
+
+	/* The stack pointer can be moved only now.  */
+	address = alloc_mem(tracee, size + PEEK_BUFFER_SIZE);
+	if (address == 0)
+		return false;
+
+	set_word(tracee, data + 2 * sizeof_word(tracee), address + SIZEOF_MSGHDR(tracee));
+	set_word(tracee, data + 3 * sizeof_word(tracee), nb_buffers);
+	for (i = 0; i < nb_buffers; i++) {
+		uint8_t *iovec = data + SIZEOF_MSGHDR(tracee) + i * 2 * sizeof_word(tracee);
+
+		set_word(tracee, iovec, address + size);
+		set_word(tracee, iovec + sizeof_word(tracee), PEEK_BUFFER_SIZE);
+	}
+
+	if (write_data(tracee, address, data, size) < 0)
+		return false;
+
+	tracee->peeked_size_msghdr = address;
+	return true;
+}
+
+/**
+ * Make the recvfrom(2) or recvmsg(2) of @tracee on @fd return the length
+ * of the whole message it peeked, now that the kernel returned @result:
+ * this is what the recvmsg(2) chained to it returns, if any.  See
+ * prepare_peeked_size_exit().
+ */
+void translate_peeked_size_exit(Tracee *tracee, int fd, int result)
+{
+	const word_t msghdr = tracee->peeked_size_msghdr;
+
+	tracee->peeked_size_msghdr = 0;
+
+	if (msghdr != 0 && result >= 0)
+		(void) register_chained_syscall(tracee, PR_recvmsg, fd, msghdr, MSG_PEEK, 0, 0, 0);
 }
 
 /**
@@ -1344,7 +1538,7 @@ void translate_recvmmsg_exit(Tracee *tracee, word_t address, int result)
 	int i;
 
 	if (sizes == NULL)
-		return;
+		goto end;
 
 	for (i = 0; i < result && (size_t) i < talloc_array_length(sizes); i++) {
 		message = address + i * size;
@@ -1354,11 +1548,13 @@ void translate_recvmmsg_exit(Tracee *tracee, word_t address, int result)
 			break;
 
 		if (name != 0)
-			(void) translate_socketcall_exit(tracee, name, message + sizeof_word(tracee),
-							sizes[i]);
+			(void) translate_source_exit(tracee, name, message + sizeof_word(tracee),
+						     sizes[i]);
 	}
 
 	TALLOC_FREE(tracee->recv_name_sizes);
+end:
+	tracee->recv_fake_netlink = false;
 }
 
 /**

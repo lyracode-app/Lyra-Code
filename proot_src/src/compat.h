@@ -111,6 +111,9 @@
 #    ifndef PTRACE_LISTEN
 #        define PTRACE_LISTEN		0x4208
 #    endif
+#    ifndef PTRACE_GETSIGMASK
+#        define PTRACE_GETSIGMASK	0x420a
+#    endif
 #    ifndef PTRACE_O_TRACESYSGOOD
 #        define PTRACE_O_TRACESYSGOOD	0x00000001
 #    endif
@@ -134,6 +137,9 @@
 #    endif
 #    ifndef PTRACE_O_TRACESECCOMP
 #        define PTRACE_O_TRACESECCOMP	0x00000080
+#    endif
+#    ifndef PTRACE_O_EXITKILL
+#        define PTRACE_O_EXITKILL	0x00100000
 #    endif
 #    ifndef PTRACE_EVENT_FORK
 #        define PTRACE_EVENT_FORK	1

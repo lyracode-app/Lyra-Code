@@ -32,6 +32,7 @@
 #include <stdint.h>    /* *int*_t, */
 
 #include "arch.h" /* word_t, user_regs_struct, HAS_POKEDATA_WORKAROUND */
+#include "attribute.h"
 #include "compat.h"
 
 typedef enum {
@@ -140,9 +141,14 @@ typedef struct tracee {
 	 * share it too; see syscall/netlink_fds.c, and enter.c /
 	 * exit.c for the intercepts.
 	 *
-	 * The pending_* flags carry the socket(2) PRoot is handling,
-	 * or the bind(2) / connect(2) of a fake socket, from its enter
-	 * stage to its exit stage.  A real socket lives
+	 * The pending_* flags carry the socket(2) PRoot is handling
+	 * from its enter stage to its exit stage, netlink_scratch the
+	 * memory it reserved there in the tracee's stack for the
+	 * syscalls that connect a fake socket to PRoot (see
+	 * connect_fake_netlink_socket).  recv_fake_netlink tells the
+	 * exit stage of a recvfrom(2), recvmsg(2) or recvmmsg(2) that
+	 * the source of the messages has to look like the kernel's
+	 * (see syscall/socket.c).  A real socket lives
 	 * in the host's network namespace, where a tracee has no
 	 * CAP_NET_ADMIN, so the requests a fake_netns tracee sends to
 	 * configure "its" namespace over it come back as
@@ -151,7 +157,8 @@ typedef struct tracee {
 	struct netlink_fds *netlink_fds;
 	bool pending_fake_netlink_socket;
 	bool pending_real_netlink_socket;
-	bool pending_netlink_connect;
+	word_t netlink_scratch;
+	bool recv_fake_netlink;
 
 	/* The bind(2) of a socket whose host path is too long for
 	 * sun_path, from its enter stage to its exit stage, see
@@ -164,13 +171,26 @@ typedef struct tracee {
 	 * see syscall/socket.c.  */
 	uint32_t *recv_name_sizes;
 
+	/* The struct msghdr PRoot reserved in the tracee's stack for
+	 * the recvmsg(2) that measures the message a recvfrom(2) or
+	 * recvmsg(2) peeks, or 0, from the enter stage of the latter
+	 * to its exit stage, see syscall/socket.c.  */
+	word_t peeked_size_msghdr;
+
 	/* Support for ptrace emulation (tracer side).  */
 	struct {
 		size_t nb_ptracees;
 		LIST_HEAD(zombies, tracee) zombies;
 
+		/* The ptracee this ptracer is sleeping for, -1 for any,
+		 * and the options of this wait(2).  It is 0 if it isn't
+		 * sleeping, or if PRoot has just woken it up, see
+		 * translate_wait_enter().  */
 		pid_t wait_pid;
 		word_t wait_options;
+
+		/* True if SIGCHLD is enough to wake it up.  */
+		bool is_woken_by_sigchld;
 
 		enum {
 			DOESNT_WAIT = 0,
@@ -259,12 +279,27 @@ typedef struct tracee {
 	 * the sysenter stage by translate_syscall().  */
 	bool voided_syscall_cancelled;
 
+#if defined(ARCH_ARM_EABI)
+	/* True when a syscall that PRoot had replaced was interrupted, and
+	 * is maybe about to be restarted.  32-bit ARM kernels do this
+	 * without going back to user-space, and they restart the syscall
+	 * that was put in place of the original one, whatever the
+	 * registers are.  Thus the next sysenter stage has to be reached
+	 * and to set the syscall number in any case.  */
+	bool has_stale_sysnum;
+#endif
+
 	/* True when an outer-seccomp SIGSYS was preceded by a synthesized
 	 * sysexit (translate_syscall) that may have poked SYSARG_RESULT.  On
 	 * ARM/ARM64 SYSARG_RESULT aliases SYSARG_1, so the blocked syscall's
 	 * first argument must be restored from the entry snapshot before it is
 	 * emulated or restarted.  See handle_seccomp_event().  */
 	bool restore_sysarg1_after_sigsys;
+
+	/* True during that synthesized sysexit: the kernel didn't perform
+	 * the current syscall, handle_seccomp_event() takes care of it
+	 * right after.  */
+	bool sysexit_from_sigsys;
 
 	/* Context used to collect all the temporary dynamic memory
 	 * allocations.  */
@@ -357,6 +392,19 @@ typedef struct tracee {
 	/* Ensure the sysexit stage is always hit under seccomp.  */
 	bool sysexit_pending;
 
+	/* True while the kernel may be creating a child for this tracee:
+	 * from the enter stage of a fork-like syscall until its event is
+	 * handled, or until its exit stage if there's no event.  If this
+	 * tracee ends in the meantime, nobody will tell PRoot whose
+	 * child it is (see kill_lost_children()).  */
+	bool is_forking;
+
+	/* Serial number of the latest fork-like syscall of this tracee.
+	 * For a child that is stopped until its parent is known, this is
+	 * the one of the latest such syscall when it was stopped: its
+	 * parent can't have a greater number.  */
+	uint64_t fork_serial;
+
 	/* True when the kernel reported a fork event of this tracee
 	 * without the new child's PID; the child, created with
 	 * pending_clone_flags and starting with the stack pointer
@@ -447,10 +495,15 @@ extern Tracee *get_stopped_ptracee(const Tracee *ptracer, pid_t pid,
 extern bool has_ptracees(const Tracee *ptracer, pid_t pid, word_t wait_options);
 extern int new_child(Tracee *parent, word_t clone_flags);
 extern int unshare_fs(Tracee *tracee, bool new_mount_ns);
+extern bool read_proc_status_field(pid_t pid, const char *format, ...) FORMAT(scanf, 2, 3);
 extern int read_proc_status_ids(pid_t pid, pid_t *tgid, pid_t *ppid, pid_t *tracer);
 extern Tracee *get_execve_tracee(Tracee *leader);
 extern void resolve_pending_child(Tracee *parent);
+extern void start_forking(Tracee *tracee);
+extern void hold_child(Tracee *child);
 extern void adopt_held_children(void);
+extern bool give_up_killed_creators(void);
+extern void kill_lost_children(void);
 extern Tracee *new_dummy_tracee(TALLOC_CTX *context);
 extern void terminate_tracee(Tracee *tracee);
 extern void free_terminated_tracees();

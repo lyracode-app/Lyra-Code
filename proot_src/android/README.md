@@ -140,6 +140,18 @@ netlink descriptor tracking, Unix socket paths, simulated hard links and
 signal exit status. The Android build includes the new netlink implementation.
 The external loader, API 24 target and static talloc apply to both ABIs.
 
+## Lyra .9 upstream integration (2026-12-25)
+
+The 36 master commits through `03b831a` improve syscall filtering, child
+tracing, netlink replies and file metadata. The Android target now builds
+`syscall/early_exit.c` so PRoot can complete eligible calls at entry.
+The API 24 target, static talloc and external loader remain unchanged.
+
+The device tests compare metadata with and without seccomp, check the
+first syscall after thread creation, fork and vfork, and count links on
+open descriptors after unlink. They also check device numbers and file
+offsets after a trapped statx, and ashmem sizes where the driver is available.
+
 ## Android runtime regression checks
 
 After building, run against an explicitly selected connected device with API 28
@@ -181,6 +193,6 @@ The ARM64 helper additionally reserves 256, 300 and 330 GiB with mmap.
 Unavailable kernel features and denied memfd reopens are explicitly reported
 as skipped. See VALIDATION.md for the checks performed for this revision and
 the remaining architecture and host limitations.
-Both seccomp modes run with a 90-second timeout. Test files remain
+Both seccomp modes share a 180-second timeout. Test files remain
 in the reported device directory for inspection. This does not simulate a
 kernel that loses ptrace event messages; that needs an affected device/kernel.

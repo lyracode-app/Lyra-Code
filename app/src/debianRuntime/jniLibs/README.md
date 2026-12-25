@@ -1,7 +1,7 @@
 # Bundled PRoot runtime
 
 Every APK contains ARM64 and x86_64 executable/loader pairs built locally from
-Soffd/proot main commit `c5350123d8646fbd844241e81e754ddd009789be`.
+Soffd/proot main commit `8c89c8d6031b446c05218e3ba6440a8eea6221c9`.
 The source retains `7266fb3` (link-directory pinning) and includes these previous five
 upstream commits, cherry-picked in order with their original IDs recorded:
 
@@ -48,9 +48,14 @@ The November 30 update integrates 42 master commits through `c0b2d09`,
 including mount and chroot emulation, netlink sockets, hard-link handling
 and signal exit status.
 
+The December 25 update integrates 36 master commits through `03b831a`.
+It adds the syscall entry fast path to the Android build and updates
+child tracing, netlink replies, hard-link counts, statx and ashmem handling.
+Both external loaders are byte-identical to the previous release.
+
 ## Binary provenance
 
-- Version: `5.1.107.100-lyra.8`
+- Version: `5.1.107.100-lyra.9`
 - NDK: `29.0.14206865`, Clang 21; CMake 3.22.1, Ninja
 - Targets: `aarch64-linux-android24`, `x86_64-linux-android24`
 - Static dependency: vendored talloc 2.5.0
@@ -58,7 +63,7 @@ and signal exit status.
   `ARG_MAX=131072`, libandroid-shmem disabled, 16 KB-aligned ELF LOAD segments
 - ARM64 loader/PIE/interpreter addresses: `0x5400000000`, `0x5500000000`,
   `0x5900000000`; x86_64 loader remains `0x600000000000`
-- Source/build instructions: `proot/android/CMakeLists.txt`, `proot/android/build.ps1`
+- Source/build instructions: `proot_src/android/CMakeLists.txt`, `proot_src/android/build.ps1`
 
 ## Rebuild
 
@@ -100,7 +105,7 @@ Keep the corresponding source and build material available to binary recipients
 under the selected GPLv3 terms; talloc is LGPL-3.0-or-later.
 
 ## SHA-256
-- `arm64-v8a/libproot_exec.so`: `50f966627d5344d145fef4a378b028904ccf8690df61764f6904025384dfacb0`
+- `arm64-v8a/libproot_exec.so`: `f58868522b289adf3310bd3ec9a5de1b17140655234a0cfccf9527a2ddc05d76`
 - `arm64-v8a/libproot_loader.so`: `825d0362db3319c2b3ed3b75fe300287c0f9eeb7f2427ceb05a4a004ad33ed12`
-- `x86_64/libproot_exec.so`: `d9dd160062cc8b7c3d64dcfc5c9556e0677e69b2d4d420e522f36a77c0db56bb`
+- `x86_64/libproot_exec.so`: `0421cfdfde0a1a79c5fdaccad7d92d850e3cf12bdb2305c4cc644b370e21cb5e`
 - `x86_64/libproot_loader.so`: `61b2dd1a858caddbab4647c519cfe0c23bbd2d47981358b9cc6ae818e79e6869`
