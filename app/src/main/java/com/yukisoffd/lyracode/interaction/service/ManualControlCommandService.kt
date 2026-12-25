@@ -61,7 +61,7 @@ class ManualControlCommandService : Service() {
                 message.data.getString(ManualControlOverlayProtocol.EXTRA_HANDLE),
                 message.data.getString(ManualControlOverlayProtocol.EXTRA_REQUEST_ID),
             )
-            STOP -> ManualControlController.stop()
+            STOP -> ManualControlController.stopFloating()
             SUBMIT -> com.yukisoffd.lyracode.interaction.session.DeviceTaskCoordinator.submit(
                 applicationContext, message.data.getString(ManualControlOverlayProtocol.EXTRA_INPUT).orEmpty(),
                 message.data.getString(ManualControlOverlayProtocol.EXTRA_MODEL_SELECTION),
@@ -71,7 +71,7 @@ class ManualControlCommandService : Service() {
                 message.data.getString(ManualControlOverlayProtocol.EXTRA_INPUT) == "approve")
             CONFIGURE -> com.yukisoffd.lyracode.interaction.session.DeviceTaskCoordinator.configure(applicationContext, message.data.getString(ManualControlOverlayProtocol.EXTRA_INPUT).orEmpty())
             CLEAR_CONTEXT -> com.yukisoffd.lyracode.interaction.session.DeviceTaskCoordinator.clearContext()
-            PAUSE -> com.yukisoffd.lyracode.interaction.session.DeviceTaskCoordinator.pause()
+            PAUSE -> com.yukisoffd.lyracode.interaction.session.DeviceTaskCoordinator.pause(floatingOnly = true)
             else -> return false
         }
         return true

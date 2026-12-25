@@ -26,7 +26,9 @@ internal class ActionSnapshotSource(
     private val context: android.content.Context,
     private val activeRoot: () -> AccessibilityNodeInfo?,
 ) {
-    constructor(service: AccessibilityService) : this(service, { service.rootInActiveWindow })
+    constructor(service: AccessibilityService) : this(service, { service.rootInActiveWindow
+        ?: service.windows.firstOrNull { it.isActive && it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION }?.root
+    })
     fun capture(): SnapshotCaptureResult = try {
         captureInternal()
     } catch (_: SecurityException) {

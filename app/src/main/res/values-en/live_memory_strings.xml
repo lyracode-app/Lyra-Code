@@ -1,0 +1,32 @@
+<resources>
+    <string name="live_memory_title">Live memory</string>
+    <string name="live_memory_description">Track projects, PRoot and app processes</string>
+    <string name="live_memory_info">Memory metrics</string>
+    <string name="live_memory_main">Main process</string>
+    <string name="live_memory_other">Other app processes</string>
+    <string name="live_memory_summary">%1$d visible processes · Every 2 s · MiB</string>
+    <string name="live_memory_available">Available on device  %1$s / %2$s</string>
+    <string name="live_memory_low">Device memory is low. Consider pausing builds or stopping idle services.</string>
+    <string name="live_memory_restricted">Android limits process visibility. Some processes may be missing.</string>
+    <string name="live_memory_partial">≥ shows a partial sum. — means the counter is unavailable.</string>
+    <string name="live_memory_overlay">In-app memory window</string>
+    <string name="live_memory_overlay_desc">Tap to expand or drag to move on other pages during this session.</string>
+    <string name="live_memory_projects">Projects and processes</string>
+    <string name="live_memory_group">%1$d processes · Peak RSS %2$s</string>
+    <string name="live_memory_swap">Swap</string>
+    <string name="live_memory_chart">Main process · PSS breakdown</string>
+    <string name="live_memory_java">Java heap</string>
+    <string name="live_memory_native">Native heap</string>
+    <string name="live_memory_code">Code</string>
+    <string name="live_memory_stack">Stack</string>
+    <string name="live_memory_graphics">Graphics</string>
+    <string name="live_memory_private">Other private</string>
+    <string name="live_memory_system">System and shared</string>
+    <string name="live_memory_scope_help">Totals include visible processes with the same Android UID, including PRoot. Remote hosts, Termux and isolated renderers are excluded. In-process services share the main process. Available memory is device-wide and does not guarantee how much a build can use.</string>
+    <string name="live_memory_project_help">Groups use working directories and PRoot workspace bindings. Projects sharing a directory are combined. Unmatched processes appear under their Linux environment or other app processes. Peak RSS covers samples while this page is open and can miss brief spikes.</string>
+    <string name="live_memory_pss_help">Private pages count in full. Shared pages are split among processes. Android may include a proportional share of swapped pages. Use PSS to compare projects.</string>
+    <string name="live_memory_rss_help">Pages currently resident in physical memory. Every process counts shared pages in full, so the sum can overstate physical usage.</string>
+    <string name="live_memory_swap_help">Pages moved to swap. They may be compressed in zRAM. Do not add this value to PSS.</string>
+    <string name="live_memory_chart_help">Android groups the main process into managed Java and Kotlin objects, native allocations, mapped code, thread stacks, graphics buffers, other private pages and system or shared memory.</string>
+    <string name="live_memory_failed">Unable to read memory. Retrying…</string>
+</resources>

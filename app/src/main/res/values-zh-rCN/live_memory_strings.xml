@@ -1,0 +1,32 @@
+<resources>
+    <string name="live_memory_title">实时内存占用</string>
+    <string name="live_memory_description">查看项目、PRoot 和应用进程的内存占用</string>
+    <string name="live_memory_info">指标说明</string>
+    <string name="live_memory_main">主进程</string>
+    <string name="live_memory_other">其他应用内进程</string>
+    <string name="live_memory_summary">可见进程 %1$d 个 · 每 2 秒刷新 · MiB</string>
+    <string name="live_memory_available">设备可用  %1$s / %2$s</string>
+    <string name="live_memory_low">设备内存紧张，建议暂停编译或关闭闲置服务。</string>
+    <string name="live_memory_restricted">系统限制进程访问，部分进程可能未计入。</string>
+    <string name="live_memory_partial">≥ 表示仅计入可读取的部分，— 表示无法读取。</string>
+    <string name="live_memory_overlay">应用内存浮窗</string>
+    <string name="live_memory_overlay_desc">本次使用期间在其他页面显示，点击展开，拖动移位。</string>
+    <string name="live_memory_projects">项目与进程</string>
+    <string name="live_memory_group">%1$d 个进程 · RSS 峰值 %2$s</string>
+    <string name="live_memory_swap">交换内存</string>
+    <string name="live_memory_chart">主进程 · PSS 构成</string>
+    <string name="live_memory_java">Java 堆</string>
+    <string name="live_memory_native">Native 堆</string>
+    <string name="live_memory_code">代码</string>
+    <string name="live_memory_stack">栈</string>
+    <string name="live_memory_graphics">图形</string>
+    <string name="live_memory_private">其他私有内存</string>
+    <string name="live_memory_system">系统与共享</string>
+    <string name="live_memory_scope_help">合计覆盖本应用同一 UID 下可见的进程，包括 PRoot。不含远程主机、Termux 和独立沙箱渲染进程。进程内服务计入所在进程。设备可用内存是全机估算值，不代表单个项目还能分配的额度。</string>
+    <string name="live_memory_project_help">按工作目录和 PRoot 工作区挂载关系估算项目归属。共用目录的项目合并统计，无法匹配时按 Linux 环境或其他应用内进程列出。峰值取本页打开期间采样到的最大 RSS，短时峰值可能漏采。</string>
+    <string name="live_memory_pss_help">私有页全额计入，共享页由各进程分摊。Android 也可能计入按比例分摊的交换页。比较项目占用时优先看 PSS。</string>
+    <string name="live_memory_rss_help">当前驻留在物理内存中的页面。共享页在每个进程中都全额计入，相加可能高于实际物理占用。</string>
+    <string name="live_memory_swap_help">已换出的内存页，可能由 zRAM 压缩保存。请勿将此数值与 PSS 直接相加。</string>
+    <string name="live_memory_chart_help">Android 将主进程的内存分为 Java 和 Kotlin 对象、原生内存分配、代码映射、线程栈、图形缓冲区、其他私有页以及系统与共享内存。</string>
+    <string name="live_memory_failed">暂时无法读取内存，正在重试…</string>
+</resources>

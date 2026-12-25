@@ -83,6 +83,14 @@ internal object DeviceActionPolicy {
             BLOCKED_SYSTEM_SUFFIXES.none(normalized::endsWith)
     }
 
+    private val externalAction = Regex("(?i)\\b(send|publish|post|submit|install)\\b|发送|發送|发布|發佈|提交|安装|安裝")
+
+    fun requiresConfirmation(node: SemanticNode, action: ManualDeviceAction, pageNodes: List<SemanticNode>): Boolean =
+        requiresSecondConfirmation(node, action, pageNodes) ||
+            action == ManualDeviceAction.ACTIVATE && externalAction.containsMatchIn(
+                listOfNotNull(node.text, node.contentDescription, node.hintText, node.resourceId?.substringAfterLast('/'))
+                    .joinToString(" ").replace('_', ' '))
+
     fun requiresSecondConfirmation(node: SemanticNode, action: ManualDeviceAction, pageNodes: List<SemanticNode> = emptyList(), fullAccess: Boolean = false): Boolean {
         if (fullAccess) return false
         if (action != ManualDeviceAction.ACTIVATE) return false

@@ -72,16 +72,16 @@ internal fun ManualControlDebugScreen(settings: AppSettings, onOpenFloatingPageS
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
             PackageManager.PERMISSION_GRANTED
     }
-    val canRequestStart = overlayGranted && DeviceInteractionAvailability.isSupported()
-    val startSession = {
+    val canRequestStart = state.mainDeviceOwner == null && overlayGranted && DeviceInteractionAvailability.isSupported()
+    val startSession = start@{
         nowEpochMillis = System.currentTimeMillis()
-        ManualControlController.start(nowEpochMillis)
+        if (!ManualControlController.start(nowEpochMillis)) return@start
         val profile = settings.selectedProfile()
         ManualControlController.updateChat(
             com.yukisoffd.lyracode.interaction.session.DeviceChatState(providerLabel = "${profile.name} · ${profile.selectedModel}"),
         )
         if (!ManualControlForegroundService.start(context.applicationContext)) {
-            ManualControlController.stop()
+            ManualControlController.stopFloating()
         }
     }
     val notificationPermissionLauncher = rememberLauncherForActivityResult(

@@ -63,6 +63,36 @@ for MODE in seccomp no-seccomp; do
     mkdir -p "$ROOT/bin" "$ROOT/work" "$ROOT/tmp"
     # Match the app: keep backing links beside files inside the guest rootfs.
     unset PROOT_L2S_DIR
+    mkdir "$CASE/count" "$CASE/metadata"
+    "$P" -l -w "$CASE/count" "$BASE/link_count"
+    for CREATION in thread fork vfork; do
+        for FIRST in execve getcwd; do
+            "$P" -b "$CASE:/first_syscall" -w /first_syscall \
+                "$BASE/first_syscall" "$CREATION" "$FIRST" /first_syscall
+        done
+    done
+    # Compare the accelerated stat path to the regular syscall exit path.
+    "$P" -0 -l -w "$CASE/metadata" "$BASE/early_exit" metadata > "$CASE/metadata.log"
+    if [ "$MODE" = no-seccomp ]; then
+        cmp "$BASE/seccomp/metadata.log" "$CASE/metadata.log"
+    fi
+    STATUS=0
+    /system/bin/linker64 "$BASE/blocked_statx" --trap "$P" -0 \
+        "$BASE/blocked_statx" "$CASE" || STATUS=$?
+    if [ "$STATUS" = 125 ]; then
+        echo "$MODE: SKIP blocked_statx (outer filter unavailable)"
+    else
+        test "$STATUS" = 0
+    fi
+    STATUS=0
+    PROOT_ASSUME_MEMFD_UNSUPPORTED=1 "$P" -0 --ashmem-memfd "$BASE/ashmem_size" || STATUS=$?
+    if [ "$STATUS" = 125 ]; then
+        echo "$MODE: SKIP ashmem_size (ashmem unavailable)"
+    else
+        test "$STATUS" = 0
+    fi
+    echo "$MODE: LYRA9_UPSTREAM_REGRESSIONS_OK"
+
     cp "$BASE/test-upstream" "$BASE/test-latest" "$BASE/test-571fb953" "$BASE/fchmodat2" "$BASE/open_tree" "$BASE/getdents" "$BASE/link" "$BASE/renameat2" "$BASE/statx" "$BASE/unix_socket" "$ROOT/bin/"
     guest() {
         "$P" -r "$ROOT" -b /system -b /apex -b /proc -b /dev -w /work "$@"

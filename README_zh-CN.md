@@ -15,7 +15,7 @@
 </p>
 
 <p align="center">
-  <img alt="Version" src="https://img.shields.io/badge/version-4.4.1-blue" />
+  <img alt="Version" src="https://img.shields.io/badge/version-4.4.2-blue" />
   <img alt="Android" src="https://img.shields.io/badge/Android-8.0%2B-3DDC84?logo=android&logoColor=white" />
   <a href="https://github.com/termux/proot"><img alt="PRoot Linux" src="https://img.shields.io/badge/PRoot-Linux-FCC624?logo=linux&logoColor=black" /></a>
   <a href="https://github.com/termux/termux-app"><img alt="Termux" src="https://img.shields.io/badge/Termux-integrated-000000" /></a>
@@ -121,7 +121,7 @@ mkdir -p ~/.termux && (grep -qxF 'allow-external-apps=true' ~/.termux/termux.pro
 <details>
 <summary><strong>设备交互与完全权限</strong></summary>
 
-在“设置 > 设备交互”中启用设备交互和无障碍服务，再通过悬浮对话发起任务。AI 会先调用 `device_get_capabilities` 检查实际 ADB Shell 权限和连接状态；Shell 可用时，联合 Shizuku Shell、无障碍控件与图片识别完成操作，并检查操作结果。图片识别需要配置可用的视觉模型。
+在“设置 > 设备交互”中启用设备交互和无障碍服务，即可通过主对话或悬浮对话发起任务。主对话每次任务都需要单独批准，60 秒未确认自动拒绝。批准后可连续观察和执行普通操作，开启悬浮窗权限后可跨应用显示蓝色渐变边框。可从运行通知停止。子代理不可调用设备交互工具。AI 会先调用 `device_get_capabilities` 检查实际 ADB Shell 权限和连接状态；Shell 可用时，联合 Shizuku Shell、无障碍控件与图片识别完成操作，并检查操作结果。Mobile Computer Use 支持窗口静态截图、无障碍控件文字和原生多指手势。悬浮对话使用多模态模型时，可开启“当前模型支持图片”，也可单独配置视觉模型。
 
 “设备交互完全权限”默认关闭，开启时必须通过 Android 系统的锁屏凭据或生物验证，未设置安全锁屏的设备无法开启。验证成功后，AI 可操作任意应用并执行敏感操作，无需普通模式下的重复确认；关闭后恢复普通模式的限制。验证信息不会由 Lyra Code 读取或保存，授权不会随备份或设备迁移恢复。完全权限不会自动授予 Shell、Root 等系统权限，系统拒绝的操作仍需按实际能力处理。
 

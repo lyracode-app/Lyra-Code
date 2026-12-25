@@ -261,50 +261,52 @@ class DeviceConversationHistoryInstrumentedTest {
             if (name.isNotBlank()) put("tool_calls", JSONArray().put(JSONObject().put("index", 0).put("id", callId)
                 .put("type", "function").put("function", JSONObject().put("name", name).put("arguments", args.toString()))))
         }
+}
 
-    private class ModelFixture(
-        responses: List<JSONObject>,
-        received: CountDownLatch? = null,
-        release: CountDownLatch? = null,
-    ) : java.io.Closeable {
-        private val server = ServerSocket(0).apply { soTimeout = 30_000 }
-        val port get() = server.localPort
-        val requests = java.util.concurrent.CopyOnWriteArrayList<JSONObject>()
-        private val worker = thread(isDaemon = true) {
-            runCatching {
-                responses.forEachIndexed { index, delta ->
-                    server.accept().use { socket ->
-                        socket.soTimeout = 30_000
-                        val input = socket.getInputStream().buffered()
-                        fun line(): String {
-                            val bytes = java.io.ByteArrayOutputStream()
-                            while (true) { val c = input.read(); if (c < 0 || c == 10) break; if (c != 13) bytes.write(c) }
-                            return bytes.toString("UTF-8")
-                        }
-                        var length = 0
-                        while (true) {
-                            val header = line()
-                            if (header.isEmpty()) break
-                            if (header.startsWith("Content-Length:", true)) length = header.substringAfter(':').trim().toInt()
-                        }
-                        val body = ByteArray(length)
-                        var count = 0
-                        while (count < length) {
-                            val n = input.read(body, count, length - count)
-                            check(n > 0)
-                            count += n
-                        }
-                        requests += JSONObject(String(body, Charsets.UTF_8))
-                        if (index == 0) { received?.countDown(); check(release?.await(30, TimeUnit.SECONDS) != false) }
-                        val chunk = JSONObject().put("choices", JSONArray().put(JSONObject().put("delta", delta)))
-                        socket.getOutputStream().apply {
-                            write("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\ndata: $chunk\n\ndata: [DONE]\n\n".toByteArray())
-                            flush()
-                        }
+internal class ModelFixture(
+    responses: List<JSONObject>,
+    received: CountDownLatch? = null,
+    release: CountDownLatch? = null,
+    private val responseDelayMs: Long = 0,
+) : java.io.Closeable {
+    private val server = ServerSocket(0).apply { soTimeout = 30_000 }
+    val port get() = server.localPort
+    val requests = java.util.concurrent.CopyOnWriteArrayList<JSONObject>()
+    private val worker = thread(isDaemon = true) {
+        runCatching {
+            responses.forEachIndexed { index, delta ->
+                server.accept().use { socket ->
+                    socket.soTimeout = 30_000
+                    val input = socket.getInputStream().buffered()
+                    fun line(): String {
+                        val bytes = java.io.ByteArrayOutputStream()
+                        while (true) { val c = input.read(); if (c < 0 || c == 10) break; if (c != 13) bytes.write(c) }
+                        return bytes.toString("UTF-8")
+                    }
+                    var length = 0
+                    while (true) {
+                        val header = line()
+                        if (header.isEmpty()) break
+                        if (header.startsWith("Content-Length:", true)) length = header.substringAfter(':').trim().toInt()
+                    }
+                    val body = ByteArray(length)
+                    var count = 0
+                    while (count < length) {
+                        val n = input.read(body, count, length - count)
+                        check(n > 0)
+                        count += n
+                    }
+                    requests += JSONObject(String(body, Charsets.UTF_8))
+                    if (index == 0) { received?.countDown(); check(release?.await(30, TimeUnit.SECONDS) != false) }
+                    if (index > 0 && responseDelayMs > 0) Thread.sleep(responseDelayMs)
+                    val chunk = JSONObject().put("choices", JSONArray().put(JSONObject().put("delta", delta)))
+                    socket.getOutputStream().apply {
+                        write("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\ndata: $chunk\n\ndata: [DONE]\n\n".toByteArray())
+                        flush()
                     }
                 }
             }
         }
-        override fun close() { server.close(); worker.join(2000) }
     }
+    override fun close() { server.close(); worker.join(2000) }
 }

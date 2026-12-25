@@ -50,6 +50,7 @@ import com.yukisoffd.lyracode.data.AppSettings
 import com.yukisoffd.lyracode.interaction.DeviceInteractionAvailability
 import com.yukisoffd.lyracode.interaction.DeviceFullAccess
 import com.yukisoffd.lyracode.interaction.overlay.OverlayPermission
+import com.yukisoffd.lyracode.interaction.pet.DevicePetStore
 import com.yukisoffd.lyracode.interaction.service.AccessibilityConnection
 import com.yukisoffd.lyracode.interaction.session.ManualControlController
 import com.yukisoffd.lyracode.interaction.session.DeviceTaskCoordinator
@@ -76,6 +77,9 @@ internal fun DeviceInteractionSettings(
         onDispose { authentication?.cancel() }
     }
 
+    var directImages by remember(permissionRevision) {
+        mutableStateOf(DevicePetStore.options(context).optBoolean("current_model_vision", false))
+    }
     val deviceSecure = remember(permissionRevision) { DeviceFullAccess.isDeviceSecure(context) }
     val fullAccessEnabled = remember(permissionRevision, experimentEnabled) { DeviceFullAccess.isEnabled(context) }
 
@@ -133,6 +137,24 @@ internal fun DeviceInteractionSettings(
                         DeviceTaskCoordinator.pause()
                         ManualControlController.clearDeviceState()
                     }
+                },
+            )
+        }
+        KimiDivider()
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(context.getString(R.string.pet_vision_supported), style = MaterialTheme.typography.titleSmall)
+                Text(context.getString(R.string.mobile_computer_hint), color = KimiMuted, style = MaterialTheme.typography.bodySmall)
+            }
+            Switch(
+                checked = directImages,
+                enabled = supported && experimentEnabled,
+                onCheckedChange = { enabled ->
+                    DevicePetStore.saveOptions(context, DevicePetStore.options(context).put("current_model_vision", enabled))
+                    directImages = enabled
                 },
             )
         }

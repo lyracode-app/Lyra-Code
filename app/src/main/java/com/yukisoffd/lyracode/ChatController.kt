@@ -577,6 +577,7 @@ class ChatController(
 
     init {
         agent.approvalHandler = ::requestToolApproval
+        agent.mainDeviceApproval = ::requestToolApproval
         agent.userQuestionHandler = ::requestUserQuestion
         agent.todoSetHandler = ::setTodos
         agent.todoUpdateHandler = ::updateTodo

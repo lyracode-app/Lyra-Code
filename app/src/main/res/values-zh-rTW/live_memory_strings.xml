@@ -1,0 +1,32 @@
+<resources>
+    <string name="live_memory_title">即時記憶體用量</string>
+    <string name="live_memory_description">查看專案、PRoot 和應用程式行程的記憶體用量</string>
+    <string name="live_memory_info">指標說明</string>
+    <string name="live_memory_main">主行程</string>
+    <string name="live_memory_other">其他應用程式內行程</string>
+    <string name="live_memory_summary">可見行程 %1$d 個 · 每 2 秒更新 · MiB</string>
+    <string name="live_memory_available">裝置可用  %1$s / %2$s</string>
+    <string name="live_memory_low">裝置記憶體不足，建議暫停編譯或關閉閒置服務。</string>
+    <string name="live_memory_restricted">系統限制行程存取，部分行程可能未計入。</string>
+    <string name="live_memory_partial">≥ 表示僅計入可讀取的部分，— 表示無法讀取。</string>
+    <string name="live_memory_overlay">應用程式內記憶體浮窗</string>
+    <string name="live_memory_overlay_desc">本次使用期間在其他頁面顯示，點選展開，拖曳移動。</string>
+    <string name="live_memory_projects">專案與行程</string>
+    <string name="live_memory_group">%1$d 個行程 · RSS 峰值 %2$s</string>
+    <string name="live_memory_swap">交換記憶體</string>
+    <string name="live_memory_chart">主行程 · PSS 組成</string>
+    <string name="live_memory_java">Java 堆積</string>
+    <string name="live_memory_native">原生堆積</string>
+    <string name="live_memory_code">程式碼</string>
+    <string name="live_memory_stack">堆疊</string>
+    <string name="live_memory_graphics">圖形</string>
+    <string name="live_memory_private">其他私有記憶體</string>
+    <string name="live_memory_system">系統與共用</string>
+    <string name="live_memory_scope_help">合計涵蓋本應用程式相同 UID 下的可見行程，包括 PRoot。不含遠端主機、Termux 和獨立沙箱轉譯行程。行程內服務計入所在行程。裝置可用記憶體是全機估計值，不代表單一專案還能配置的額度。</string>
+    <string name="live_memory_project_help">依工作目錄和 PRoot 工作區掛載關係估算專案歸屬。共用目錄的專案合併統計，無法比對時依 Linux 環境或其他應用程式內行程列出。峰值取本頁開啟期間取樣到的最大 RSS，短暫峰值可能漏計。</string>
+    <string name="live_memory_pss_help">私有頁全額計入，共用頁由各行程分攤。Android 也可能計入按比例分攤的交換頁。比較專案用量時優先看 PSS。</string>
+    <string name="live_memory_rss_help">目前駐留在實體記憶體中的頁面。共用頁在每個行程中都全額計入，相加可能高於實際實體用量。</string>
+    <string name="live_memory_swap_help">已換出的記憶體頁面，可能由 zRAM 壓縮儲存。請勿將此數值與 PSS 直接相加。</string>
+    <string name="live_memory_chart_help">Android 將主行程的記憶體分為 Java 和 Kotlin 物件、原生記憶體配置、程式碼映射、執行緒堆疊、圖形緩衝區、其他私有頁以及系統與共用記憶體。</string>
+    <string name="live_memory_failed">暫時無法讀取記憶體，正在重試…</string>
+</resources>

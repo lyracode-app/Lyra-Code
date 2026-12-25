@@ -15,7 +15,7 @@
 </p>
 
 <p align="center">
-  <img alt="Version" src="https://img.shields.io/badge/version-4.4.1-blue" />
+  <img alt="Version" src="https://img.shields.io/badge/version-4.4.2-blue" />
   <img alt="Android" src="https://img.shields.io/badge/Android-8.0%2B-3DDC84?logo=android&logoColor=white" />
   <a href="https://github.com/termux/proot"><img alt="PRoot Linux" src="https://img.shields.io/badge/PRoot-Linux-FCC624?logo=linux&logoColor=black" /></a>
   <a href="https://github.com/termux/termux-app"><img alt="Termux" src="https://img.shields.io/badge/Termux-integrated-000000" /></a>
@@ -121,7 +121,7 @@ Then grant the Termux `RUN_COMMAND` permission from Lyra Code settings. Without 
 <details>
 <summary><strong>Device interaction and full access</strong></summary>
 
-Enable device interaction and accessibility in **Settings > Device interaction**, then send tasks through floating chat. The AI calls `device_get_capabilities` first to check actual ADB Shell permissions and availability; when Shell is available it combines Shizuku Shell, accessibility controls and image recognition, and verifies the results of its actions. Image recognition requires a configured vision model.
+Enable device interaction and accessibility in **Settings > Device interaction**, then use main or floating chat. Each main-chat task requires explicit approval within 60 seconds. Approval covers consecutive routine actions and still images during that session. Overlay permission enables the blue gradient border across apps. Stop the run from its notification. Sub-agents cannot use the device tools. The AI calls `device_get_capabilities` first to check actual ADB Shell permissions and availability; when Shell is available it combines Shizuku Shell, accessibility controls and image recognition, and verifies the results of its actions. Mobile Computer Use combines still window images with accessibility labels and native gestures. Enable **Current model supports images** for a multimodal floating chat model, or configure a separate vision model.
 
 **Device interaction full access** is off by default. Enabling it requires Android screen-lock credential or biometric verification, and devices without a secure screen lock cannot enable it. Once authenticated, the AI can operate any app and perform sensitive actions without the repeated approvals used in standard mode; turning it off restores standard restrictions. Lyra Code never reads or stores credentials or biometric data, and the grant is excluded from backups and device transfers. Full access does not grant missing Shell, Root or other Android permissions, and operations remain subject to actual system capabilities.
 

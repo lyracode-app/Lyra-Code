@@ -679,6 +679,7 @@ internal fun LyraCodeApp(
                             .padding(24.dp),
                         onDismiss = { appNotice = "" },
                     )
+                    if (page != PAGE_SETTINGS) LiveMemoryOverlay(controller, workspaceManager)
                 }
             }
         }

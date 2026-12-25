@@ -27,11 +27,20 @@ internal class StoreHttpAuditSink(private val store: AuditLogStore) : HttpAuditS
     override fun write(id: Long, section: String, text: String, append: Boolean) = store.section(id, section, text, append)
 }
 
+// Android JSON may escape slashes in data URLs. Match the provider part keys instead.
+internal fun deviceAuditBody(text: String): String =
+    if (listOf("base64,", "inlineData", "inline_data", "media_type", "image_url", "UNTRUSTED_SCREEN_CONTENT frame_id=")
+            .any(text::contains)) "[device image request omitted]" else text
+
 private class HttpAuditExchange(var id: Long, var exchanges: Int = 0)
 
 /** Application interception captures decoded JSON/SSE as it is consumed, without delaying streaming.
  * Network interception observes the final headers added by OkHttp, after model customization. */
-internal class ModelHttpAudit(private val sink: HttpAuditSink, private val tempDirectory: File) {
+internal class ModelHttpAudit(
+    private val sink: HttpAuditSink,
+    private val tempDirectory: File,
+    private val deviceSession: () -> Boolean = { false },
+) {
     private fun write(id: Long, section: String, value: String, append: Boolean = false) {
         runCatching { sink.write(id, section, value, append) }
     }
@@ -57,7 +66,10 @@ internal class ModelHttpAudit(private val sink: HttpAuditSink, private val tempD
                 body.writeTo(buffer)
                 // Decode this exchange's actual body, including redirects and automatic retries.
                 val source = if (observed && encoding.equals("gzip", ignoreCase = true)) GzipSource(buffer).buffer() else buffer
-                source.use { write(id, "request.body", it.readString(body.contentType()?.charset(Charsets.UTF_8) ?: Charsets.UTF_8)) }
+                source.use {
+                    val text = it.readString(body.contentType()?.charset(Charsets.UTF_8) ?: Charsets.UTF_8)
+                    write(id, "request.body", if (deviceSession()) deviceAuditBody(text) else text)
+                }
             }
         }.onFailure { write(id, "capture.error", it.toString()) }
     }

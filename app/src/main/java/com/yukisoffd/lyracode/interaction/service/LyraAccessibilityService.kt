@@ -19,6 +19,7 @@ import com.yukisoffd.lyracode.interaction.model.ManualActionSelection
 import com.yukisoffd.lyracode.interaction.model.ScreenSnapshot
 import com.yukisoffd.lyracode.interaction.perception.AccessibilitySnapshotSource
 import com.yukisoffd.lyracode.interaction.perception.ActionSnapshotSource
+import com.yukisoffd.lyracode.interaction.perception.DeviceScreenshotSource
 import com.yukisoffd.lyracode.interaction.perception.ScreenProbeFailureCode
 import com.yukisoffd.lyracode.interaction.perception.SnapshotCaptureResult
 import com.yukisoffd.lyracode.interaction.policy.DeviceActionPolicy
@@ -76,11 +77,12 @@ class LyraAccessibilityService : AccessibilityService() {
 
     override fun onServiceConnected() {
         super.onServiceConnected()
-        if (!DeviceInteractionAvailability.isSupported()) { disableSelf(); return }
+        // Availability gates Lyra operations only. Android and the user own the enabled setting.
+        if (!DeviceInteractionAvailability.isSupported()) return
         val app = applicationContext
         ManualControlController.fullAccessEnabled = { com.yukisoffd.lyracode.interaction.DeviceFullAccess.isEnabled(app) }
+        DeviceScreenshotSource.service = this
         AccessibilityConnection.markConnected()
-        com.yukisoffd.lyracode.interaction.perception.DeviceScreenshotSource.service = this
         ManualControlCommandBridge.attach(::executeSelectedAction)
         serviceScope.launch {
             ManualControlController.state
@@ -117,32 +119,37 @@ class LyraAccessibilityService : AccessibilityService() {
         ManualControlController.clearDeviceState()
     }
 
-    override fun onUnbind(intent: android.content.Intent?): Boolean {
+    // Lifecycle callbacks run on the main thread. A stale instance must never detach a newer bridge.
+    private fun detachIfCurrent() {
         mainHandler.removeCallbacks(captureRunnable)
         captureScheduled.set(false)
         capturePending.set(false)
-        ManualControlController.clearDeviceState()
+        if (DeviceScreenshotSource.service !== this) return
+        Log.i(LOG_TAG, "Accessibility bridge detached, systemEnabled=" +
+            AccessibilityConnection.isEnabledInSystem(this) + ", mainControl=" +
+            (ManualControlController.state.value.mainDeviceOwner != null))
+        DeviceScreenshotSource.service = null
         ManualControlCommandBridge.detach()
-        com.yukisoffd.lyracode.interaction.perception.DeviceScreenshotSource.service = null
         AccessibilityConnection.markDisconnected()
+        ManualControlController.clearDeviceState()
+    }
+
+    override fun onUnbind(intent: android.content.Intent?): Boolean {
+        detachIfCurrent()
         return super.onUnbind(intent)
     }
 
     override fun onDestroy() {
-        mainHandler.removeCallbacks(captureRunnable)
-        captureScheduled.set(false)
-        ManualControlController.clearDeviceState()
-        ManualControlCommandBridge.detach()
-        com.yukisoffd.lyracode.interaction.perception.DeviceScreenshotSource.service = null
+        detachIfCurrent()
         serviceScope.cancel()
         captureDispatcher.close()
         actionDispatcher.close()
-        AccessibilityConnection.markDisconnected()
         super.onDestroy()
     }
 
     private fun requestCapture() {
         if (Build.VERSION.SDK_INT < DeviceInteractionAvailability.MIN_SUPPORTED_SDK) return
+        if (DeviceScreenshotSource.service !== this) return
         val manualActive = ManualControlController.state.value.isActive()
         if (!probeIsAllowed() || !manualActive) return
         if (!captureInFlight.compareAndSet(false, true)) {
@@ -166,6 +173,7 @@ class LyraAccessibilityService : AccessibilityService() {
     }
 
     private fun publishCapture(result: SnapshotCaptureResult) {
+        if (DeviceScreenshotSource.service !== this) return
         when (result) {
             is SnapshotCaptureResult.Success -> {
                 if (result.snapshot.activePackage != packageName || ManualControlController.fullAccessEnabled()) {

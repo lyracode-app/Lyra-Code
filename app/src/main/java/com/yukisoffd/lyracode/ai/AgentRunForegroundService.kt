@@ -14,6 +14,10 @@ import android.util.Log
 import androidx.core.content.ContextCompat
 import com.yukisoffd.lyracode.MainActivity
 import com.yukisoffd.lyracode.R
+import com.yukisoffd.lyracode.interaction.session.ManualControlController
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 
 /**
  * Raises the process out of the background while a conversation run is in flight.
@@ -22,6 +26,7 @@ import com.yukisoffd.lyracode.R
  * user removing the task, so resumable batches remain the correctness fix.
  */
 class AgentRunForegroundService : Service() {
+    private val notificationScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var wakeLock: PowerManager.WakeLock? = null
     private var instanceToken = 0L
     private var lastWakeRenewAtMs = 0L
@@ -44,17 +49,27 @@ class AgentRunForegroundService : Service() {
             Intent(this, javaClass).setAction(STOP),
             PendingIntent.FLAG_IMMUTABLE,
         )
-        startForeground(
-            NOTIFICATION_ID,
-            Notification.Builder(this, CHANNEL)
+        fun notification(controlling: Boolean) = Notification.Builder(this, CHANNEL)
                 .setSmallIcon(R.drawable.ic_floating_workspace)
                 .setContentTitle(getString(R.string.agent_run_title))
-                .setContentText(getString(R.string.agent_run_notification))
+                .setContentText(getString(if (controlling) R.string.main_device_active else R.string.agent_run_notification))
+                .setOnlyAlertOnce(true)
                 .setContentIntent(open)
                 .setOngoing(true)
                 .addAction(Notification.Action.Builder(null, getString(R.string.agent_run_stop), stop).build())
-                .build(),
-        )
+                .build()
+        var shown = ManualControlController.state.value.mainDeviceOwner != null
+        startForeground(NOTIFICATION_ID, notification(shown))
+        notificationScope.launch {
+            ManualControlController.state.map { it.mainDeviceOwner != null && it.chat.running }
+                .distinctUntilChanged().collect { controlling ->
+                    if (controlling != shown) {
+                        shown = controlling
+                        val manager = getSystemService(NotificationManager::class.java)
+                        if (manager.areNotificationsEnabled()) manager.notify(NOTIFICATION_ID, notification(controlling))
+                    }
+                }
+        }
         wakeLock = getSystemService(PowerManager::class.java)
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "$packageName:agentRun")
             // A run can wait indefinitely on a tool approval or a user question. A bounded
@@ -85,6 +100,7 @@ class AgentRunForegroundService : Service() {
     }
 
     override fun onDestroy() {
+        notificationScope.cancel()
         lifecycle.onDestroyed(instanceToken)
         if (instance === this) instance = null
         wakeLock?.let { if (it.isHeld) it.release() }

@@ -246,6 +246,24 @@ class ProotCommandCancellationInstrumentedTest {
         }
     }
 
+    @Test fun memoryTracksDetachedWorkerAfterItLeavesTheProjectDirectory() = runBlocking {
+        AppStrings.initialize(context)
+        withFixture { fixture ->
+            val workspace = File(fixture.root, "root/project").apply { mkdirs() }.canonicalFile
+            val result = JSONObject(fixture.executor.execute(fixture.id,
+                "cd /root\n" + fixture.worker("server"), workspace.path, null, 15, background = true))
+            assertTrue(result.toString(), result.getBoolean("background_processes_retained"))
+            awaitTicks(fixture, "server")
+            val pid = fixture.rememberPid(File(fixture.root, "root/server.pid"))
+            val snapshot = sampleLiveMemory(context, mapOf(workspace.path to "Project"))
+            val group = snapshot.groups.singleOrNull { it.title == "Project" }
+            val worker = group?.processes?.singleOrNull { it.pid == pid }
+            assertTrue(snapshot.groups.toString(), (worker?.usage?.rss ?: 0L) > 0)
+            assertTrue(snapshot.groups.toString(), group!!.processes.any { it.launch != null })
+            assertTrue((snapshot.mainPss["summary.total-pss"] ?: 0L) > 0)
+        }
+    }
+
     @Test fun cancellingForegroundDoesNotStopExplicitBackgroundCommand() = runBlocking {
         withFixture { fixture ->
             val background = JSONObject(fixture.executor.execute(fixture.id, fixture.worker("background"), null, null, 15, background = true))

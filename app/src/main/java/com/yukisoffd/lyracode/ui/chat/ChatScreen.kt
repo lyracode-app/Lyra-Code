@@ -82,6 +82,8 @@ import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.foundation.border
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.asImageBitmap
@@ -376,8 +378,7 @@ internal fun ChatScreen(
     // ends, including the empty-queue case. The busy decision stays per-conversation in the
     // controller, so an unrelated visible conversation is not blocked.
     val deviceControlState by ManualControlController.state.collectAsState()
-    @Suppress("UNUSED_VARIABLE")
-    val deviceChatRunning = deviceControlState.chat.running
+    val mainDeviceActive = deviceControlState.mainDeviceOwner != null && deviceControlState.chat.running
     val runActiveForComposer = controller.isActiveConversationBusy()
     val renderItems = remember(messageSnapshot, isRunning, controller.settingsRevision.intValue) {
         chatRenderItems(messageSnapshot, isStreaming = isRunning, foldedReplies = settings.foldedReplies)
@@ -660,6 +661,9 @@ internal fun ChatScreen(
             Modifier
                 .weight(1f)
                 .fillMaxWidth()
+                .then(if (mainDeviceActive) Modifier.border(BorderStroke(2.dp,
+                    Brush.linearGradient(listOf(Color(0xFF53E5FF), Color(0xFF0864FF), Color(0xFF373CFF)))))
+                    else Modifier)
                 .observeLeftSwipe(controller.activeConversationId.value, navigationSwipeGuard) { navigationRevealToken++ }
                 .clickable(
                     interactionSource = blankTapInteraction,

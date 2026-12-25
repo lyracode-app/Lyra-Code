@@ -61,7 +61,7 @@ class SystemCommandExecutor(
     )
         .daemon(false)
         .processNameSuffix("lyra_shell")
-        .version(1)
+        .version(3)
     private val serviceLock = Any()
     @Volatile
     private var shellService: ISystemShellService? = null
@@ -202,6 +202,11 @@ class SystemCommandExecutor(
 
     private fun unavailable(mode: String, message: String): SystemCommandResult {
         return SystemCommandResult(false, mode, -1, "", "", message)
+    }
+
+    internal suspend fun touchService(): ISystemShellService {
+        check(settings.requestShellAccess && "execute_shell_command" !in settings.disabledTools() && hasShellPermission())
+        return requireShellService()
     }
 
     private suspend fun requireShellService(): ISystemShellService {

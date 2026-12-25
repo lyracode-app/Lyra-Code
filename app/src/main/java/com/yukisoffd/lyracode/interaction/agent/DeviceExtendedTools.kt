@@ -18,12 +18,16 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 internal class DeviceExtendedTools(private val context: Context, private val settings: AppSettings,
-    private val agent: OpenAiAgent, private val conversationId: Long, private val checkSession: () -> Unit) {
+    private val agent: OpenAiAgent, private val conversationId: Long,
+    profile: com.yukisoffd.lyracode.data.ApiProfile = settings.selectedProfile(),
+    private val mainOwner: String? = null, private val checkSession: () -> Unit) {
     private val commands = SystemCommandExecutor(context, settings)
-    private val vision = settings.visionUnderstandingModelOrNull() ?: settings.selectedProfile().let { profile ->
-        // Explicit override covers custom model aliases; text-only models retain the semantic path.
-        val enabled = com.yukisoffd.lyracode.interaction.pet.DevicePetStore.options(context).optBoolean("current_model_vision", false)
-        if (enabled) profile to profile.selectedModel else null
+    private val direct = com.yukisoffd.lyracode.interaction.pet.DevicePetStore.options(context)
+        .optBoolean("current_model_vision", false)
+    private val vision = settings.visionUnderstandingModelOrNull() ?: if (direct) profile to profile.selectedModel else null
+    val mobile = com.yukisoffd.lyracode.interaction.mobile.MobileComputer(context, settings, commands,
+        profile, direct, vision, checkSession, mainOwner) { target, model, data, question, grant ->
+        agent.analyzeDeviceScreenshot(conversationId, target, model, data, question, grant)
     }
     private var screenshotFingerprint: String? = null
     private var screenshotDigest: String? = null
@@ -42,6 +46,7 @@ internal class DeviceExtendedTools(private val context: Context, private val set
                 .put("command_format", "Pass Android shell commands directly, without the adb shell prefix."))
             .put("accessibility_available", settings.deviceInteractionExperimentalEnabled && AccessibilityConnection.connected.value)
             .put("vision_available", vision != null)
+            .put("mobile_computer_use", mobile.capabilities())
             .put("root_enabled", settings.requestRootAccess)
             .put("full_access_enabled", DeviceFullAccess.isEnabled(context))
             .put("device_secure", DeviceFullAccess.isDeviceSecure(context))
@@ -49,7 +54,10 @@ internal class DeviceExtendedTools(private val context: Context, private val set
             .toString()
     }
     fun definitions(): JSONArray = agent.deviceWorkspaceDefinitions().apply {
-        if (vision != null) put(tool("device_screenshot", if (DeviceFullAccess.isEnabled(context))
+        com.yukisoffd.lyracode.interaction.mobile.MobileToolSchema.definitions().forEach { put(it) }
+        if (vision != null) put(tool("device_screenshot", if (mainOwner != null)
+            "Inspect the current window with the session-approved vision model. Returns observations and pixel coordinates."
+            else if (DeviceFullAccess.isEnabled(context))
             "Inspect the current window using the configured vision model under the authenticated full-access grant. Returns visual observations and pixel coordinates; Android may refuse secure-window capture."
             else "After upload confirmation, inspect the current window using the configured vision model. Returns visual observations and pixel coordinates. Never captures secure or sensitive pages.", "question"))
         val commandHelp = if (DeviceFullAccess.isEnabled(context))
@@ -61,6 +69,10 @@ internal class DeviceExtendedTools(private val context: Context, private val set
     suspend fun execute(name: String, args: JSONObject): String {
         checkSession()
         val fullAccess = DeviceFullAccess.isEnabled(context)
+        if (name == "device_screen" || name == "device_touch") {
+            screenshotFingerprint = null
+            return mobile.execute(name, args)
+        }
         if (fullAccess && name in setOf("execute_shell_command", "execute_root_command")) {
             val command = args.optString("command").ifBlank {
                 args.optJSONArray("command_lines")?.let { lines -> (0 until lines.length()).joinToString("\n") { lines.getString(it) } }.orEmpty()
@@ -83,7 +95,9 @@ internal class DeviceExtendedTools(private val context: Context, private val set
                 checkSession()
                 return DeviceFullAccess.isEnabled(context)
             }
-            if (!DeviceApprovalBroker.request(title, detail, pkg, twice)) return false
+            val approvedScreenshot = name == "device_screenshot" && mainOwner != null &&
+                ManualControlController.state.value.mainDeviceOwner == mainOwner
+            if (!approvedScreenshot && !DeviceApprovalBroker.request(title, detail, pkg, twice)) return false
             checkSession()
             return ManualControlController.state.value.latestSnapshot?.uiFingerprint == before.uiFingerprint
         }

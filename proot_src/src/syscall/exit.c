@@ -45,6 +45,7 @@
 #include "tracee/mem.h"
 #include "tracee/abi.h"
 #include "tracee/seccomp.h"
+#include "tracee/event.h"
 #include "tracee/statx.h"
 #include "path/path.h"
 #include "ptrace/ptrace.h"
@@ -215,7 +216,7 @@ void translate_syscall_exit(Tracee *tracee)
 		switch (call) {
 		case SYS_SOCKET:
 			/* See case PR_socket.  */
-			record_netlink_socket(tracee, (int) syscall_result);
+			record_netlink_socket(tracee, (int) syscall_result, true);
 			goto end;
 
 		case SYS_RECV:
@@ -271,16 +272,6 @@ void translate_syscall_exit(Tracee *tracee)
 
 		case SYS_BIND:
 		case SYS_CONNECT:
-			/* The substitute of a fake netlink socket was
-			 * connected to PRoot instead, with arguments of
-			 * its own.  */
-			if (tracee->pending_netlink_connect) {
-				word_t fd = peek_word(tracee, SYSARG_ADDR(1));
-
-				finish_fake_netlink_connect(tracee, errno == 0 ? (int) fd : -1);
-				goto end;
-			}
-
 			/* Restore the initial parameters: this memory was
 			 * overwritten at the enter stage.  Remember: POKE_WORD
 			 * puts -errno in status and breaks if an error
@@ -457,11 +448,19 @@ void translate_syscall_exit(Tracee *tracee)
 			.pid = 0, .fd = -1, .host_path = referee, .substituted = false,
 		};
 
+		/* Before Linux 3.7, a process lost its "/proc/<PID>/exe"
+		 * as soon as nothing of this file was mapped anymore.
+		 * This happens to the tracees of a nested PRoot: its
+		 * loader is mapped over the one of this PRoot, which is
+		 * the file the kernel executed.  */
+		const bool may_have_lost_exe = (int) syscall_result == -ENOENT
+						&& is_kernel_older_than(3, 7);
+
 		/* Error reported by the kernel.  */
-		if ((int) syscall_result < 0)
+		if ((int) syscall_result < 0 && !may_have_lost_exe)
 			goto end;
 
-		old_size = syscall_result;
+		old_size = may_have_lost_exe ? 0 : syscall_result;
 
 		if (syscall_number == PR_readlink) {
 			output   = peek_reg(tracee, ORIGINAL, SYSARG_2);
@@ -499,7 +498,24 @@ void translate_syscall_exit(Tracee *tracee)
 			break;
 		}
 
-		if (status == 1) {
+		if (may_have_lost_exe) {
+			const Tracee *known_tracee;
+			int exe_pid;
+			int length = 0;
+
+			if (   sscanf(referer, "/proc/%d/exe%n", &exe_pid, &length) != 1
+			    || length == 0 || referer[length] != '\0')
+				goto end;
+
+			known_tracee = get_tracee(tracee, exe_pid, false);
+			if (known_tracee == NULL || known_tracee->exe == NULL
+			    || strlen(known_tracee->exe) >= sizeof(referee))
+				goto end;
+
+			/* As detranslate_path() does below for this link.  */
+			strcpy(referee, known_tracee->exe);
+		}
+		else if (status == 1) {
 			/* Empty path was passed (""),
 			 * indicating that path is pointed to by fd passed in first argument */
 			word_t dirfd = peek_reg(tracee, ORIGINAL, SYSARG_1);
@@ -796,8 +812,10 @@ void translate_syscall_exit(Tracee *tracee)
 
 	case PR_wait4:
 	case PR_waitpid:
-		if (tracee->as_ptracer.waits_in != WAITS_IN_PROOT)
+		if (tracee->as_ptracer.waits_in != WAITS_IN_PROOT) {
+			tracee->as_ptracer.waits_in = DOESNT_WAIT;
 			goto end;
+		}
 
 		status = translate_wait_exit(tracee);
 		break;
@@ -904,16 +922,11 @@ void translate_syscall_exit(Tracee *tracee)
 	case PR_socket:
 		/* Record the fd we substituted for an AF_NETLINK request,
 		 * or the NETLINK_ROUTE socket the host granted as is.  */
-		record_netlink_socket(tracee, (int) syscall_result);
+		record_netlink_socket(tracee, (int) syscall_result, false);
 		goto end;
 
 	case PR_bind:
 	case PR_connect:
-		/* The substitute of a fake netlink socket was connected
-		 * to PRoot instead.  */
-		if (tracee->pending_netlink_connect)
-			finish_fake_netlink_connect(tracee, (int) peek_reg(tracee, ORIGINAL, SYSARG_1));
-
 		/* The socket was bound to a temporary path, see
 		 * prepare_long_bind().  */
 		if (tracee->pending_bind != NULL) {
@@ -945,6 +958,9 @@ void translate_syscall_exit(Tracee *tracee)
 		else
 			translate_recvmsg_exit(tracee, peek_reg(tracee, ORIGINAL, SYSARG_2),
 					       (int) syscall_result);
+
+		translate_peeked_size_exit(tracee, (int) peek_reg(tracee, ORIGINAL, SYSARG_1),
+					   (int) syscall_result);
 		goto end;
 
 	case PR_recvmmsg:

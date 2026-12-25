@@ -178,7 +178,7 @@ internal fun SettingsScreen(
         "github_acceleration" -> if (externalGitHubAccelerationUrl != null) gitHubAccelerationReturnDetail else gitHubAccelerationReturnDetail ?: "update_management"
         "update_channels", "update_manifest", "update_prompts" -> "update_management"
         "update_management" -> "about"
-        "device" -> "about"
+        "device", "live_memory" -> "about"
         "sponsor_development" -> "about"
         "developer_wall" -> "about"
         "licenses" -> "about"
@@ -277,6 +277,7 @@ internal fun SettingsScreen(
                         },
                         actions = {
                             if (target == "developer_wall") DeveloperWallInformationAction()
+                            if (target == "live_memory") LiveMemoryInformationAction()
                             if (target == "chatgpt_account") IconButton(onClick = { showChatGptInformation = true }) {
                                 Icon(Icons.Outlined.ErrorOutline, contentDescription = context.getString(R.string.chatgpt_information))
                             }
@@ -297,7 +298,7 @@ internal fun SettingsScreen(
             if (target != null) {
                 SettingsDetailPage(
                     inset = target != "model",
-                    scroll = target !in setOf("model", "prompts", "memories", "licenses", "about", "developer_wall", "device", "font", "font_library", "github_acceleration", "floating_page"),
+                    scroll = target !in setOf("model", "prompts", "memories", "licenses", "about", "developer_wall", "device", "live_memory", "font", "font_library", "github_acceleration", "floating_page"),
                 ) {
                     when (target) {
                     "profile" -> ProfileSettingsSummary(settings, ::openDetail)
@@ -499,6 +500,7 @@ internal fun SettingsScreen(
                         updateAvailable = updateAvailable,
                         onUpdateAvailabilityChange = onUpdateAvailabilityChange,
                         onOpenDeviceInfo = { openDetail("device") },
+                        onOpenLiveMemory = { openDetail("live_memory") },
                         onOpenServiceAgreements = { openDetail(CompliancePageIds.INDEX) },
                         onOpenLicenses = { openDetail("licenses") },
                         onOpenSponsorDevelopment = { openDetail("sponsor_development") },
@@ -536,6 +538,7 @@ internal fun SettingsScreen(
                     "update_prompts" -> UpdatePromptSettingsScreen()
                     "github_acceleration" -> GitHubAccelerationSettingsScreen(initialTestUrl = gitHubAccelerationTestUrl)
                     "device" -> DeviceInfoScreen()
+                    "live_memory" -> LiveMemoryScreen(controller, workspaceManager)
                     "sponsor_development" -> SponsorDevelopmentScreen()
                     "developer_wall" -> DeveloperWallScreen()
                     CompliancePageIds.INDEX -> ServiceAgreementScreen(onOpenDocument = ::openDetail)
@@ -663,6 +666,7 @@ internal fun SettingsScreen(
             }
             }
                 }
+                if (target != "live_memory") LiveMemoryOverlay(controller, workspaceManager)
                 }
             }
         }
@@ -676,7 +680,7 @@ internal fun SettingsScreen(
                     initialState == "update_management" && targetState == "about" -> false
                     initialState in setOf("update_channels", "update_manifest", "update_prompts") && targetState == "update_management" -> false
                     initialState == "device" && targetState == "about" -> false
-                    initialState == "about" && targetState == "device" -> true
+                    initialState == "about" && targetState in setOf("device", "live_memory") -> true
                     initialState == "developer_wall" && targetState == "about" -> false
                     initialState == "about" && targetState == "developer_wall" -> true
                     initialState == "licenses" && targetState == "about" -> false
@@ -808,6 +812,7 @@ internal fun settingsDetailTitle(context: Context, detail: String): String = whe
     "sponsor_development" -> context.getString(R.string.sponsor_development_title)
     "developer_wall" -> context.getString(R.string.developer_wall_title)
     "device" -> context.getString(R.string.detail_device)
+    "live_memory" -> context.getString(R.string.live_memory_title)
     CompliancePageIds.INDEX -> context.getString(R.string.compliance_service_agreements)
     CompliancePageIds.USER_AGREEMENT -> context.getString(R.string.compliance_user_agreement)
     CompliancePageIds.PRIVACY_POLICY -> context.getString(R.string.compliance_privacy_policy)

@@ -1,3 +1,21 @@
+# Lyra .9 validation (2026-12-25)
+
+Fresh API 24 builds from the application source mirror with NDK
+29.0.14206865 reproduced all four packaged files byte for byte. The ARM64
+and x86_64 pairs have 16 KB LOAD alignment. Both loaders match Lyra .8.
+All 26 device helpers cross-compiled for ARM64. No ARM64 device was tested.
+
+On an API 36 x86_64 emulator, the installed debug APK passed the runtime
+harness with PRoot seccomp enabled and disabled. The two modes produced
+identical metadata reports. First syscalls after thread creation, fork
+and vfork, link counts after unlink, and device numbers and file offsets
+after a trapped statx passed. The emulator denied ashmem access and memfd
+reopens and lacked user namespace maps, so those checks were skipped.
+
+The upstream filter_args and lost_children helpers also passed in both
+modes in adb shell. The shell could not bind the named Unix datagram
+socket with either Lyra .8 or .9. The app sandbox passed that test.
+
 # Lyra .8 validation (2026-11-30)
 
 Fresh Android API 24 builds from the application source mirror reproduced
